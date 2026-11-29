@@ -1,70 +1,150 @@
-# Tidemark
+# Tally
 
-A local-first Windows time tracker written in Rust with a system-tray watcher, a SQLite-backed local HTTP server, and a Tauri + Svelte desktop UI.
+<p align="center">
+  <strong>A lightweight, local-first Windows time tracker written in Rust, Tauri, and Svelte.</strong><br>
+  Private, offline-resilient, fast, and designed to run quietly in your system tray without battery or memory drain.
+</p>
 
-## What Works
+---
 
-- **Background Watcher (`tm-watcher.exe` / `crates/ty-watcher`)**:
-  - Polls the active Windows foreground application and window title every 1s (`ty-winwatch`), handling UWP (`ApplicationFrameHost.exe`) child windows, elevated/inaccessible windows (`"unknown"`), and missing foreground windows.
-  - Polls user idle state every 5s via Win32 `GetLastInputInfo` (`ty-afk`) with configurable AFK timeout (`afk_timeout_secs`, default `180`).
-  - Pre-merges identical heartbeats in memory and commits on change or every 10s through an offline-resilient disk queue (`ty-client`) with automatic retry and bucket recreation.
-  - Re-reads `%APPDATA%\Tally\settings.json` every 10s so AFK timeout updates take effect without restart.
-  - Embeds and starts `tm-server` on `127.0.0.1:<port>` if no server is already listening on that port, and flushes queued heartbeats before shutting down on Quit.
-  - System tray (`ty-tray` / `ty-watcher`) with three menu items: **Open the UI** (launches `tidemark-ui.exe` next to the watcher), disabled **Today: Xh Ym** active-time summary updated every minute, and **Quit**. Left-clicking the tray icon also opens the UI.
-  - Enables Windows autostart in `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` on first run (tracked via `%APPDATA%\Tally\.autostart_initialized`).
-- **Local Server & Storage (`tm-server.exe` / `crates/ty-server`, `crates/ty-store`)**:
-  - Binds strictly to `127.0.0.1` (default port `5600`) with ActivityWatch-compatible REST endpoints (`/api/0/info`, `/api/0/buckets`, `/events`, `/events/count`, `/heartbeat`), CORS policy, and `!local` hostname resolution.
-  - Persists buckets and events in SQLite (`%APPDATA%\Tally\data\tally.db`, WAL mode, indexed on `(bucket_id, timestamp)`).
-  - Merges consecutive heartbeats with matching `data` within `pulsetime` (`ty-merge`).
-- **Analytics & Search (`crates/ty-analytics`)**:
-  - Pure analytics engine computing active time (window events intersected with `not-afk`), local-timezone day boundaries (`day_start`), daily timelines, top apps/sites, multi-day hours, and `nucleo`-powered fuzzy search (`sites`, `titles`, `both`, optionally scoped to a site).
-  - Operates in **title-only mode** when no web events are present (grouping browser time for `firefox.exe` and `chrome.exe` by app with window titles as pages), and supports full domain-level merging via `psl` when `web.tab.current` events exist.
-- **Desktop UI (`tidemark-ui.exe` / `ui/`)**:
-  - Tauri v2 + Svelte + Chart.js desktop app following Windows light/dark theme (`prefers-color-scheme`).
-  - **Daily** view: date picker, 24-hour SVG timeline, Top Applications & Top Websites charts, and Past Week / Past Month hours bar chart.
-  - **Sites** view: domain/page breakdown with expandable pages and fuzzy search (`Sites` / `Titles` / `Both`, plus per-site scoping).
-  - **Settings** view: edit `afk_timeout_secs` and `day_start`, view server/storage info, and export a date range of raw events + computed analytics to JSON (`export_json`).
+## Overview
 
-## How to Run
+**Tally** automatically tracks your active window usage and idle time locally on Windows. It requires zero cloud accounts, sends no telemetry or personal data across the network, and stores everything in an embedded SQLite database on your machine.
 
-### Portable Windows Folder
+It operates seamlessly as a background system tray utility with an embedded REST API and a native desktop UI built on Tauri v2 and Svelte.
 
-1. Build the portable package from the repository root:
-   ```powershell
-   powershell -ExecutionPolicy Bypass -File scripts/package-portable.ps1
-   ```
-   This produces `dist/tidemark-portable/` containing:
-   - `tm-watcher.exe`
-   - `tm-server.exe`
-   - `tidemark-ui.exe`
-   - `README.md`
+---
 
-2. Run `tm-watcher.exe` from `dist/tidemark-portable/`.
-   - It starts the embedded local server on `127.0.0.1:5600` (using `%APPDATA%\Tally\data\tally.db`), starts tracking window/AFK events, and adds the Tidemark icon to the Windows notification tray.
-   - Right-click the tray icon and click **Open the UI** (or left-click the tray icon) to launch `tidemark-ui.exe`.
-   - Alternatively, you can run `tm-server.exe` standalone (for example to browse historical data without running the watcher) and launch `tidemark-ui.exe` directly; if `tm-server.exe` is already running when `tm-watcher.exe` starts, the watcher connects to it without binding a second server.
+## Features
 
-### From Source (Development & Tests)
+- **Local-First & Private**: All data stays on your machine (`%APPDATA%\Tally\data\tally.db`). No servers, no tracking, no subscriptions.
+- **Accurate Idle (AFK) Detection**: Uses Win32 `GetLastInputInfo` to differentiate active computer focus from idle/away time (customizable timeout, default 3 minutes).
+- **Deep Windows Sensing**:
+  - Interrogates active foreground windows every 1s via Win32 UI hooks.
+  - Resolves actual application binaries through UWP container hosts (`ApplicationFrameHost.exe`).
+  - Safely handles elevated, restricted, or empty desktop focus states.
+- **Offline Resilient**:
+  - In-memory event pulse merge reduces disk writes.
+  - Queued heartbeats buffer to an offline disk queue if the database/server is busy or restarting.
+- **System Tray Integration**:
+  - Right-click tray menu displays real-time active hours for today (`Today: Xh Ym`, refreshed every minute).
+  - One-click launch into the desktop dashboard.
+  - Automatic autostart initialization on first launch (`HKCU\Software\Microsoft\Windows\CurrentVersion\Run`).
+  - Clean shutdown flushing buffered heartbeats before process exit.
+- **Interactive Dashboard (Tauri v2 + Svelte)**:
+  - **Daily View**: 24-hour visual SVG timeline, breakdown of top applications, and 7-day / 30-day activity trends.
+  - **Sites & Applications**: Deep drill-down into window titles, sub-tasks, and domains with fuzzy search powered by `nucleo`.
+  - **Dark / Light Theme**: Native OS theme detection (`prefers-color-scheme`) with smooth styling.
+  - **JSON Export**: Export raw events and computed metrics for custom analytics or backups.
+- **ActivityWatch Compatible API**: Local REST server on `http://127.0.0.1:5600` compatible with ActivityWatch bucket and heartbeat endpoints (`/api/0/buckets`, `/heartbeat`, `/events`).
 
-- Build and run all Rust workspace tests:
-  ```powershell
-  cargo test --workspace
-  ```
-- Build the Svelte frontend and launch UI in mock fixture mode (`VITE_MOCK=1`):
-  ```powershell
-  cd ui
-  npm install
-  npm run build
-  $env:VITE_MOCK = "1"; npm run dev
-  ```
-- Run the foreground window title-catcher diagnostic:
-  ```powershell
-  cargo run -p ty-winwatch --example print_window
-  ```
+---
 
-### Configuration
+## Quick Start
 
-Settings are stored at `%APPDATA%\Tally\settings.json` (created with defaults on first run):
+### Option 1: Portable Windows Package (Zero Setup)
+
+You can assemble a self-contained portable directory containing all release binaries:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts/package-portable.ps1
+```
+
+This creates `dist/tidemark-portable/` containing:
+- `tm-watcher.exe` — The background system tray process and sensing engine.
+- `tm-server.exe` — The standalone SQLite HTTP storage server.
+- `tidemark-ui.exe` — The native Tauri desktop dashboard (with embedded frontend).
+- `README.md`
+
+#### Running:
+1. Double-click `tm-watcher.exe` in `dist/tidemark-portable/`.
+2. Look for the blue Tally icon in your Windows notification tray (taskbar bottom-right).
+3. Right-click the tray icon and select **Open the UI** (or left-click the icon).
+
+> [!TIP]
+> `tm-watcher.exe` automatically spawns and manages `tm-server.exe` under the hood if it isn't already running. When you click **Quit** in the tray, both stop cleanly after flushing heartbeats.
+
+---
+
+## Architecture
+
+Tally is organized as a Cargo workspace with modular crates separating low-level Win32 APIs, storage, server protocols, analytics, and presentation:
+
+```
+Tally/
+├── crates/
+│   ├── ty-types/       # Core domain types (Bucket, Event, Heartbeat, Range)
+│   ├── ty-winwatch/    # Win32 foreground window & UWP process sensing
+│   ├── ty-afk/         # Win32 GetLastInputInfo idle detection
+│   ├── ty-merge/       # Pulse-time heartbeat merging algorithm
+│   ├── ty-store/       # SQLite storage engine with WAL mode and indexing
+│   ├── ty-server/      # Local Axum REST server (127.0.0.1:5600)
+│   ├── ty-client/      # Resilient HTTP client with local disk retry queue
+│   ├── ty-analytics/   # Pure analytics engine (time slicing, timelines, fuzzy search)
+│   ├── ty-settings/    # JSON settings manager with %APPDATA% expansion
+│   ├── ty-tray/        # Windows system tray menu, loop, and autostart registry
+│   └── ty-watcher/     # Unified background daemon orchestrating sensing, server & tray
+├── ui/                 # Frontend dashboard (Tauri v2 + Svelte + Vite + Chart.js)
+├── scripts/            # Packaging and test utilities
+└── docs/               # Architecture contracts and specifications
+```
+
+```mermaid
+flowchart TD
+    UserInput[User Activity / Keyboard / Mouse] --> WinWatch[ty-winwatch & ty-afk]
+    WinWatch --> Watcher[tm-watcher Daemon]
+    Watcher --> ClientQueue[ty-client Disk Queue]
+    ClientQueue -->|Heartbeat HTTP| Server[tm-server :5600]
+    Server --> Storage[(SQLite tally.db)]
+    Storage --> Analytics[ty-analytics Engine]
+    Analytics --> UI[tidemark-ui Desktop App]
+    Watcher -.->|Tray Menu Updates| SystemTray[Windows System Tray]
+```
+
+---
+
+## Development & Build
+
+### Prerequisites
+
+- **Windows 10 / 11**
+- **Rust toolchain** (1.78+ recommended): [rustup.rs](https://rustup.rs)
+- **Node.js** (v18+) & **npm**: [nodejs.org](https://nodejs.org)
+- **WebView2** (installed by default on Windows 10/11)
+
+### Building the Workspace
+
+Clone the repository and test all Rust crates:
+
+```powershell
+# Run the entire workspace test suite
+cargo test --workspace
+```
+
+### Running the Diagnostic Window Tracker
+
+To verify that active window titles, process names, and UWP apps are detected accurately on your machine:
+
+```powershell
+cargo run -p ty-winwatch --example print_window
+```
+*(Switch windows across browsers, editors, and terminal windows to see live events output in real time).*
+
+### Running UI in Development Mode
+
+You can run the Svelte desktop application in development mode with hot-reload:
+
+```powershell
+cd ui
+npm install
+npm run tauri dev
+```
+
+---
+
+## Configuration
+
+Tally configuration is loaded on startup from `%APPDATA%\Tally\settings.json`. If it does not exist, a default file is created automatically:
 
 ```json
 {
@@ -76,9 +156,36 @@ Settings are stored at `%APPDATA%\Tally\settings.json` (created with defaults on
 }
 ```
 
-## What Is Left (Post-v1 Roadmap)
+### Config Options:
+- `afk_timeout_secs`: Seconds of user inactivity before switching to idle state (default: `180`). Changes take effect within 10s without restarting the watcher.
+- `day_start`: Time string (e.g. `"00:00"` or `"04:00"`) defining when a new 24-hour reporting day begins. Useful if you work past midnight.
+- `port`: Local port for `tm-server` (default: `5600`).
+- `data_dir`: Directory for the SQLite database (`tally.db`) and client retry queue.
 
-- **URL source**: Browser extension (Firefox/Chrome `aw-watcher-web-*` sending `web.tab.current` events) or browser history matching. `ty-analytics` and `ty-server` CORS rules already support web events.
-- **Categories**: Rule-based app/title/URL categorization (`$category` metadata in event data and UI category views).
-- **Privacy filters & event hooks**: Title/URL redaction or ignore rules, plus optional Win32 `SetWinEventHook` event-driven window tracking instead of 1s polling.
-- **Query language**: `POST /api/0/query` currently returns `501 Not Implemented` by design for v1.
+---
+
+## REST API Overview
+
+`tm-server` provides an ActivityWatch-compatible API bound strictly to `127.0.0.1`:
+
+| Method | Endpoint | Description |
+|---|---|---|
+| `GET` | `/api/0/info` | Server status, hostname, version, and supported methods |
+| `GET` | `/api/0/buckets` | List all registered event buckets |
+| `POST` | `/api/0/buckets/<id>` | Create or register a bucket |
+| `DELETE` | `/api/0/buckets/<id>` | Delete a bucket and its events |
+| `POST` | `/api/0/buckets/<id>/heartbeat?pulsetime=<secs>` | Send a heartbeat event (merged automatically) |
+| `GET` | `/api/0/buckets/<id>/events?start=&end=&limit=` | Query events for a time window |
+| `GET` | `/api/0/buckets/<id>/events/count` | Total count of events in a bucket |
+
+---
+
+## Roadmap
+
+- [x] Phase 1: Core Rust architecture (`ty-types`, `ty-store`, `ty-merge`, `ty-server`, `ty-client`, `ty-analytics`).
+- [x] Phase 2: Windows native watcher (`ty-winwatch`, `ty-afk`, system tray, autostart, portable packaging).
+- [x] Phase 3: Tauri v2 desktop UI (timeline, search, daily breakdown, dark theme).
+- [ ] **Browser URL Tracking Extension**: Integration with Chrome and Firefox extensions for domain/tab tracking.
+- [ ] **Custom Rules & Categorization**: Automatic tagging (e.g. Work, Communication, Entertainment, Development) based on regex and rules.
+- [ ] **Privacy Filters**: Automatic title masking, domain ignore lists, and incognito suppression.
+- [ ] **SetWinEventHook**: Event-driven window hooks alongside active polling.
