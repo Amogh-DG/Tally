@@ -4601,6 +4601,7 @@ name = "ty-tray"
 version = "0.1.0"
 dependencies = [
  "tray-icon",
+ "windows",
  "windows-sys 0.52.0",
  "winreg",
 ]

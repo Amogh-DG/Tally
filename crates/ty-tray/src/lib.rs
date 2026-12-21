@@ -304,6 +304,53 @@ pub fn is_autostart_enabled_in(
     }
 }
 
+/// Shows a Windows notification. Failures are logged: a missed notification must
+/// never stop tracking.
+pub fn notify(title: &str, body: &str) {
+    #[cfg(windows)]
+    if let Err(e) = show_toast(title, body) {
+        eprintln!("notification failed: {e}");
+    }
+    #[cfg(not(windows))]
+    let _ = (title, body);
+}
+
+#[cfg(windows)]
+fn show_toast(title: &str, body: &str) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    use windows::core::HSTRING;
+    use windows::Data::Xml::Dom::XmlDocument;
+    use windows::UI::Notifications::{ToastNotification, ToastNotificationManager};
+
+    // Unpackaged apps need a registered id; its DisplayName is the sender shown on the toast.
+    const APP_ID: &str = "Tally.Watcher";
+    let (key, _) = winreg::RegKey::predef(winreg::enums::HKEY_CURRENT_USER)
+        .create_subkey(format!(r"Software\Classes\AppUserModelId\{APP_ID}"))?;
+    key.set_value("DisplayName", &REG_APP_NAME)?;
+
+    let xml = XmlDocument::new()?;
+    xml.LoadXml(&HSTRING::from(toast_xml(title, body)))?;
+    ToastNotificationManager::CreateToastNotifierWithId(&HSTRING::from(APP_ID))?
+        .Show(&ToastNotification::CreateToastNotification(&xml)?)?;
+    Ok(())
+}
+
+/// Titles come from windows and tasks, so they are escaped.
+fn toast_xml(title: &str, body: &str) -> String {
+    let esc = |s: &str| {
+        s.chars()
+            .filter(|c| !c.is_control() || *c == '\n')
+            .collect::<String>()
+            .replace('&', "&amp;")
+            .replace('<', "&lt;")
+            .replace('>', "&gt;")
+    };
+    format!(
+        "<toast><visual><binding template=\"ToastGeneric\"><text>{}</text><text>{}</text></binding></visual></toast>",
+        esc(title),
+        esc(body)
+    )
+}
+
 /// Returns the expected path to `tidemark-ui.exe` (or `tidemark-ui` on Unix) located next to the running executable.
 pub fn ui_path() -> Result<PathBuf, Box<dyn std::error::Error + Send + Sync>> {
     let current_exe = std::env::current_exe()?;
@@ -342,6 +389,12 @@ pub fn open_ui() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 mod tests {
     use super::*;
     use std::sync::atomic::{AtomicBool, Ordering};
+
+    #[test]
+    fn test_toast_xml_escapes() {
+        let xml = toast_xml("a <b> & c", "x\u{0}y");
+        assert!(xml.contains("<text>a &lt;b&gt; &amp; c</text><text>xy</text>"), "{xml}");
+    }
 
     #[test]
     fn test_menu_action_open_ui() {
