@@ -2,7 +2,7 @@ use std::collections::HashMap;
 
 use chrono::{DateTime, Duration, Utc};
 use serde::{Deserialize, Serialize};
-use ty_analytics::{DayReport, Hit, RangeHours, SiteList, TimeRange};
+use ty_analytics::{CategoryTime, DayReport, Hit, RangeHours, SiteList, TimeRange};
 use ty_settings::{FocusSession, Settings, Todo};
 
 use crate::client::TallyHttpClient;
@@ -57,6 +57,18 @@ pub async fn get_range_hours(from: String, to: String) -> Result<RangeHours, Str
         Ok(hours) => Ok(hours),
         Err(_) => Err("ty_analytics::build_range_hours is not yet implemented".to_string()),
     }
+}
+
+#[tauri::command]
+pub async fn get_category_times(from: String, to: String) -> Result<Vec<CategoryTime>, String> {
+    let settings = ty_settings::load().map_err(|e| format!("Failed to load settings: {}", e))?;
+    let range = parse_range(&from, &to, &settings.day_start)?;
+    let events = TallyHttpClient::from_port(settings.port)
+        .fetch_all_events(Some(range.start), Some(range.end))
+        .await?;
+    let segments =
+        ty_analytics::build_segments(&events.window, &events.afk, &events.web, &range);
+    Ok(ty_analytics::category_times(&segments, &settings.categories))
 }
 
 #[tauri::command]

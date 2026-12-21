@@ -29,6 +29,10 @@ pub struct Settings {
     pub block_rules: Vec<BlockRule>,
     /// First category with a matching pattern wins.
     pub categories: Vec<Category>,
+    /// Minutes at the PC before a break reminder. 0 = off.
+    pub break_reminder_mins: u32,
+    /// "HH:MM" of the daily recap. Empty = off.
+    pub recap_time: String,
 }
 
 /// Blocked during focus sessions, and outside them once the daily limit is used up.
@@ -92,6 +96,8 @@ impl Default for Settings {
             private_patterns: Vec::new(),
             block_rules: Vec::new(),
             categories: default_categories(),
+            break_reminder_mins: 90,
+            recap_time: "21:00".to_string(),
         }
     }
 }

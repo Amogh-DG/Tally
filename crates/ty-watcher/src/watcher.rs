@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use chrono::Utc;
+use chrono::{Local, Utc};
 use serde_json::json;
 use ty_afk::{AfkMonitor, AfkStatus};
 use ty_analytics::pattern_matches;
@@ -18,8 +18,9 @@ use ty_winwatch::{WindowSample, WindowWatcher};
 use crate::active_time::{fetch_today, format_active_time};
 use crate::blocker::{BlockAction, Blocker, GRACE};
 use crate::focus::{active_rules, minutes_text, window_matches, FocusTracker};
+use crate::goals::{goals_today, progress_line, recap_due, recap_text};
 use crate::hostname::{afk_bucket_id, focus_bucket_id, window_bucket_id};
-use crate::nudges::{newly_due, reminder_text, Sent};
+use crate::nudges::{newly_due, reminder_text, BreakTimer, Sent};
 use crate::tray::TrayUpdater;
 
 #[derive(Debug, Clone)]
@@ -164,6 +165,7 @@ struct Sensing {
     focus: Option<FocusTracker>,
     blocker: Blocker,
     sent: Sent,
+    breaks: BreakTimer,
     /// App in front at the last poll.
     front_app: Option<String>,
     /// Today's active seconds per block rule pattern.
@@ -190,6 +192,7 @@ impl Sensing {
             config,
             focus: None,
             blocker: Blocker::default(),
+            breaks: BreakTimer::default(),
             sent: Sent::load(ty_settings::settings_path().with_file_name("sent.json")),
             front_app: None,
             used_secs: HashMap::new(),
@@ -307,6 +310,13 @@ impl Sensing {
 
     fn poll_afk(&mut self) {
         let status = self.afk.poll();
+        let mins = self.settings.break_reminder_mins;
+        let limit = Duration::from_secs(u64::from(mins) * 60);
+        let active = matches!(status, AfkStatus::NotAfk);
+        if self.breaks.check(Instant::now(), active, limit) {
+            let body = format!("{} without a break.", minutes_text(mins.into()));
+            (self.config.notify)("Time to stretch", &body);
+        }
         if self.is_paused() {
             return;
         }
@@ -380,6 +390,27 @@ impl Sensing {
                 (r.pattern.clone(), secs)
             })
             .collect();
+
+        let goals = goals_today(&today, &self.settings.categories);
+        self.tray.update(|t| t.goals = progress_line(&goals));
+        let now = Utc::now();
+        let day_start = ty_analytics::parse_day_start(&self.settings.day_start);
+        let day = ty_analytics::date_for_time(now, day_start);
+        for goal in goals.iter().filter(|g| g.crossed()) {
+            // Changing a goal announces it again.
+            let key = format!("goal:{day}:{}:{}", goal.name, goal.goal_mins);
+            if self.sent.first_time(key, now) {
+                let (title, body) = goal.notice();
+                (self.config.notify)(&title, &body);
+            }
+        }
+        if total >= 60.0
+            && recap_due(Local::now().time(), &self.settings.recap_time)
+            && self.sent.first_time(format!("recap:{}", Local::now().date_naive()), now)
+        {
+            let (title, body) = recap_text(&today, &goals);
+            (self.config.notify)(&title, &body);
+        }
     }
 }
 

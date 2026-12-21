@@ -2,6 +2,7 @@
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
+use std::time::{Duration, Instant};
 
 use chrono::{DateTime, Utc};
 use ty_settings::Todo;
@@ -56,6 +57,37 @@ pub fn reminder_text(due: &[&Todo]) -> Option<(String, String)> {
     }
 }
 
+/// Notices long stretches at the PC without a break.
+#[derive(Default)]
+pub struct BreakTimer {
+    active_since: Option<Instant>,
+    last_seen: Option<Instant>,
+}
+
+impl BreakTimer {
+    /// Call on every idle check. True when `limit` passed without a break; then counts anew.
+    pub fn check(&mut self, now: Instant, active: bool, limit: Duration) -> bool {
+        // A long gap between checks means the PC slept.
+        let slept = self
+            .last_seen
+            .is_some_and(|t| now.duration_since(t) > Duration::from_secs(120));
+        self.last_seen = Some(now);
+        if !active || limit.is_zero() {
+            self.active_since = None;
+            return false;
+        }
+        if slept {
+            self.active_since = None;
+        }
+        let since = *self.active_since.get_or_insert(now);
+        if now.duration_since(since) < limit {
+            return false;
+        }
+        self.active_since = Some(now);
+        true
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -104,5 +136,30 @@ mod tests {
         assert_eq!(reminder_text(&[&a]).unwrap().1, "Task a");
         let (title, body) = reminder_text(&[&a, &b]).unwrap();
         assert_eq!((title.as_str(), body.as_str()), ("2 tasks due", "Task a\nTask b"));
+    }
+
+    #[test]
+    fn break_timer_counts_only_unbroken_activity() {
+        let limit = Duration::from_secs(300);
+        let t0 = Instant::now();
+        let mut timer = BreakTimer::default();
+        // Checks every 60 s, like a slow poll.
+        let mut run = |from: u64, to: u64, active: bool| -> Vec<u64> {
+            (from..to)
+                .step_by(60)
+                .filter(|s| timer.check(t0 + Duration::from_secs(*s), active, limit))
+                .collect()
+        };
+        assert_eq!(run(0, 660, true), [300, 600]);
+        assert!(run(660, 720, false).is_empty());
+        assert_eq!(run(720, 1080, true), [1020]);
+        // Asleep from 1080 to 5000.
+        assert!(run(5000, 5240, true).is_empty());
+    }
+
+    #[test]
+    fn break_timer_can_be_off() {
+        let mut timer = BreakTimer::default();
+        assert!(!timer.check(Instant::now(), true, Duration::ZERO));
     }
 }

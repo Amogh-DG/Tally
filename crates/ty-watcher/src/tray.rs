@@ -39,6 +39,8 @@ fn parse_action(id: &str) -> Option<TrayAction> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TrayState {
     pub total: String,
+    /// Progress on today's goals, if any are set.
+    pub goals: Option<String>,
     /// Time left in the running focus session, for example "24m left".
     pub focus: Option<String>,
     pub paused: bool,
@@ -48,6 +50,7 @@ impl Default for TrayState {
     fn default() -> Self {
         Self {
             total: "Today: --".to_string(),
+            goals: None,
             focus: None,
             paused: false,
         }
@@ -158,6 +161,7 @@ struct TrayMenu {
     shown: TrayState,
     icon: Option<TrayIcon>,
     total: MenuItem,
+    goals: MenuItem,
     stop_focus: MenuItem,
     pause: MenuItem,
 }
@@ -169,6 +173,7 @@ impl TrayMenu {
         let item = |id: &str, text: &str, enabled| MenuItem::with_id(id, text, enabled, None);
 
         let total = item("total_time", &shown.total, false);
+        let goals = item("goals", NO_GOALS, false);
         let start_focus = Submenu::new("Start focus session", true);
         for minutes in FOCUS_MINUTES {
             let id = format!("{MENU_ID_FOCUS_PREFIX}{minutes}");
@@ -181,6 +186,7 @@ impl TrayMenu {
         let _ = menu.append_items(&[
             &item(MENU_ID_OPEN_UI, "Open Tally", true),
             &total,
+            &goals,
             &PredefinedMenuItem::separator(),
             &start_focus,
             &stop_focus,
@@ -197,7 +203,7 @@ impl TrayMenu {
             builder = builder.with_icon(icon);
         }
         let icon = builder.build().ok();
-        Self { updater, shown, icon, total, stop_focus, pause }
+        Self { updater, shown, icon, total, goals, stop_focus, pause }
     }
 
     fn refresh(&mut self) {
@@ -206,6 +212,7 @@ impl TrayMenu {
             return;
         }
         self.total.set_text(&state.total);
+        self.goals.set_text(state.goals.as_deref().unwrap_or(NO_GOALS));
         match &state.focus {
             Some(left) => self.stop_focus.set_text(format!("Stop focus session ({left})")),
             None => self.stop_focus.set_text(STOP_FOCUS_IDLE),
@@ -223,6 +230,8 @@ impl TrayMenu {
     }
 }
 
+#[cfg(windows)]
+const NO_GOALS: &str = "No goals set";
 #[cfg(windows)]
 const STOP_FOCUS_IDLE: &str = "Stop focus session";
 #[cfg(windows)]

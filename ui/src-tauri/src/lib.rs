@@ -16,6 +16,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             get_day,
             get_range_hours,
+            get_category_times,
             get_sites,
             search,
             export_json,

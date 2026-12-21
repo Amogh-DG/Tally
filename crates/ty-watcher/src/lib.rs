@@ -2,6 +2,7 @@ pub mod active_time;
 pub mod autostart;
 pub mod blocker;
 pub mod focus;
+pub mod goals;
 pub mod hostname;
 pub mod nudges;
 pub mod tray;
