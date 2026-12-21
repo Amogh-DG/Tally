@@ -4,3 +4,11 @@ members = [
     "crates/*",
     "ui/src-tauri",
 ]
+
+# Keep target/ small: no debug info and no incremental cache.
+[profile.dev]
+debug = false
+incremental = false
+
+[profile.release]
+strip = true
