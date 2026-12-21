@@ -90,10 +90,23 @@ pub struct SearchIndex {
     pub items: Vec<SearchItem>,
 }
 
-/// Checks whether an application is a supported browser (firefox.exe, chrome.exe).
+/// Executable names of supported browsers.
+const BROWSERS: &[&str] = &[
+    "firefox.exe",
+    "chrome.exe",
+    "msedge.exe",
+    "brave.exe",
+    "opera.exe",
+    "vivaldi.exe",
+    "arc.exe",
+    "zen.exe",
+    "librewolf.exe",
+    "waterfox.exe",
+];
+
+/// Checks whether an application is a supported browser (see `BROWSERS`).
 pub fn is_browser(app: &str) -> bool {
-    let lower = app.to_lowercase();
-    lower == "firefox.exe" || lower == "chrome.exe"
+    BROWSERS.iter().any(|b| app.eq_ignore_ascii_case(b))
 }
 
 /// Extracts the registrable domain via the public suffix list (e.g. m.youtube.com -> youtube.com).
@@ -832,6 +845,16 @@ mod tests {
 
     fn make_event(ts: &str, duration: f64, data: serde_json::Value) -> Event {
         Event::new(utc_dt(ts), duration, data)
+    }
+
+    #[test]
+    fn test_is_browser() {
+        for app in ["firefox.exe", "Chrome.exe", "msedge.exe", "Brave.exe"] {
+            assert!(is_browser(app), "{app}");
+        }
+        for app in ["code.exe", "firefox", "unknown", ""] {
+            assert!(!is_browser(app), "{app}");
+        }
     }
 
     #[test]
