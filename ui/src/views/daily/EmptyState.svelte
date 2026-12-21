@@ -1,18 +1,18 @@
 <script lang="ts">
   import { createEventDispatcher } from 'svelte';
-  import { formatDateDisplay, formatDateISO, isMockMode } from './utils';
+  import { formatDateDisplay, isMockMode } from './utils';
 
   export let date: string = '';
+  export let today: string = '';
 
   const dispatch = createEventDispatcher<{
     jumpToDate: string;
   }>();
 
   const mockMode = isMockMode();
-  const targetDate = mockMode ? '2026-11-23' : formatDateISO(new Date());
 
   function handleToday() {
-    dispatch('jumpToDate', targetDate);
+    dispatch('jumpToDate', today);
   }
 </script>
 

@@ -6,14 +6,16 @@
   import TopCharts from './TopCharts.svelte';
   import RangeChart from './RangeChart.svelte';
   import EmptyState from './EmptyState.svelte';
-  import { formatDateISO, isMockMode, loadDayReport, loadRangeHours } from './utils';
+  import { formatDateISO, loadDayReport, loadDayStart, loadRangeHours, loadToday } from './utils';
 
-  let selectedDate = isMockMode() ? '2026-11-23' : formatDateISO(new Date());
+  let today = formatDateISO(new Date());
+  let selectedDate = today;
+  let dayStart = '00:00';
   let timeWindow: 'week' | 'month' = 'week';
 
   let dayReport: DayReport | null = null;
   let rangeHours: RangeHours = [];
-  let loading = false;
+  let loading = true;
   let error: string | null = null;
 
   async function fetchDayData(date: string) {
@@ -59,6 +61,8 @@
       (!dayReport.top_apps || dayReport.top_apps.length === 0));
 
   onMount(async () => {
+    dayStart = await loadDayStart();
+    today = selectedDate = await loadToday();
     await Promise.all([
       fetchDayData(selectedDate),
       fetchRangeData(selectedDate, timeWindow)
@@ -79,6 +83,7 @@
   <section class="section-date-picker">
     <DatePicker
       currentDate={selectedDate}
+      {today}
       activeSecs={dayReport?.active_secs ?? 0}
       on:dateChange={(e) => handleDateChange(e.detail)}
     />
@@ -95,6 +100,7 @@
     <section class="section-empty">
       <EmptyState
         date={selectedDate}
+        {today}
         on:jumpToDate={(e) => handleDateChange(e.detail)}
       />
     </section>
@@ -105,6 +111,7 @@
     <Timeline
       timeline={dayReport?.timeline ?? []}
       reportDate={selectedDate}
+      {dayStart}
     />
   </section>
 

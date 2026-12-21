@@ -71,21 +71,18 @@ assert.strictEqual(shiftDate('2026-11-23', -6), '2026-11-17');
 console.log('✓ Test 4 Passed: shiftDate functions accurately');
 
 // Test 5: Test Time Parsing
-function parseSecondsInDay(isoString, reportDate) {
-  const match = isoString.match(/^(\d{4}-\d{2}-\d{2})T(\d{2}):(\d{2}):(\d{2})/);
-  if (match) {
-    const [, datePart, h, m, s] = match;
-    if (datePart === reportDate) {
-      return parseInt(h, 10) * 3600 + parseInt(m, 10) * 60 + parseInt(s, 10);
-    }
-  }
-  return 0;
+function parseSecondsInDay(isoString, reportDate, dayStart = '00:00') {
+  const begin = Date.parse(`${reportDate}T${dayStart}:00Z`);
+  return Math.max(0, Math.min(86400, (Date.parse(isoString) - begin) / 1000));
 }
 
 assert.strictEqual(parseSecondsInDay('2026-11-23T09:00:00.000Z', '2026-11-23'), 32400); // 9h
 assert.strictEqual(parseSecondsInDay('2026-11-23T12:00:00.000Z', '2026-11-23'), 43200); // 12h
 assert.strictEqual(parseSecondsInDay('2026-11-23T14:00:00.000Z', '2026-11-23'), 50400); // 14h
 assert.strictEqual(parseSecondsInDay('2026-11-23T17:00:00.000Z', '2026-11-23'), 61200); // 17h
+// With a 04:00 start, 02:00 the next morning is 22 hours into the day
+assert.strictEqual(parseSecondsInDay('2026-11-24T02:00:00.000Z', '2026-11-23', '04:00'), 79200);
+assert.strictEqual(parseSecondsInDay('2026-11-23T03:00:00.000Z', '2026-11-23', '04:00'), 0);
 console.log('✓ Test 5 Passed: parseSecondsInDay correctly parses timeline start and end times');
 
 // Test 6: Empty Day logic

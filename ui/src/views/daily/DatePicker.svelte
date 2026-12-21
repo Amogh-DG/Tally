@@ -3,19 +3,16 @@
   import {
     formatDateDisplay,
     formatDuration,
-    shiftDate,
-    formatDateISO,
-    isMockMode
+    shiftDate
   } from './utils';
 
   export let currentDate: string = '';
   export let activeSecs: number = 0;
+  export let today: string = '';
 
   const dispatch = createEventDispatcher<{
     dateChange: string;
   }>();
-
-  const todayStr = isMockMode() ? '2026-11-23' : formatDateISO(new Date());
 
   function handlePrev() {
     const prev = shiftDate(currentDate, -1);
@@ -35,7 +32,7 @@
   }
 
   function handleToday() {
-    dispatch('dateChange', todayStr);
+    dispatch('dateChange', today);
   }
 </script>
 
@@ -58,7 +55,7 @@
       />
       <div class="date-label">
         <span class="date-text">{formatDateDisplay(currentDate)}</span>
-        {#if currentDate === todayStr}
+        {#if currentDate === today}
           <span class="today-badge">Today</span>
         {/if}
       </div>
@@ -71,7 +68,7 @@
       </svg>
     </button>
 
-    {#if currentDate !== todayStr}
+    {#if currentDate !== today}
       <button class="today-btn" on:click={handleToday} title="Jump to Today">
         Jump to Today
       </button>

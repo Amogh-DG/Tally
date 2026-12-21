@@ -7,6 +7,7 @@
     type Hit
   } from '../../app/api';
   import { formatDuration, formatPercent } from '../../app/formatters';
+  import { loadToday } from '../daily/utils';
 
   type SearchMode = 'sites' | 'titles' | 'both';
 
@@ -27,20 +28,14 @@
   let expandedDomains = new Set<string>();
 
   // Date filters (local YYYY-MM-DD)
-  function localDateISO(d: Date): string {
-    const y = d.getFullYear();
-    const m = String(d.getMonth() + 1).padStart(2, '0');
-    const day = String(d.getDate()).padStart(2, '0');
-    return `${y}-${m}-${day}`;
-  }
-  const today = localDateISO(new Date());
-  let fromDate = today;
-  let toDate = today;
+  let fromDate = '';
+  let toDate = '';
 
   // Debounce handle for search input
   let searchDebounceTimer: any = null;
 
-  onMount(() => {
+  onMount(async () => {
+    fromDate = toDate = await loadToday();
     loadSites();
   });
 

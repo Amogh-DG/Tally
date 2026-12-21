@@ -9,6 +9,7 @@
 
   export let timeline: TimelineBlock[] = [];
   export let reportDate: string = '';
+  export let dayStart: string = '00:00';
 
   // SVG dimensions
   const svgWidth = 1000;
@@ -22,16 +23,21 @@
   let tooltipY = 0;
   let containerRef: HTMLDivElement;
 
-  // Hour markers: every 3 hours (0, 3, 6, 9, 12, 15, 18, 21, 24)
-  const hourMarkers = [0, 3, 6, 9, 12, 15, 18, 21, 24].map((h) => ({
-    hour: h,
-    label: `${String(h).padStart(2, '0')}:00`,
-    x: (h / 24) * svgWidth
-  }));
+  // Hour markers: every 3 hours after the start of day. Midnight reads 24:00 only at the end.
+  $: [startHour, startMinute] = dayStart.split(':');
+  $: hourMarkers = [0, 3, 6, 9, 12, 15, 18, 21, 24].map((h) => {
+    const clockHour = Number(startHour) + h;
+    const shown = clockHour === 24 && h === 24 ? 24 : clockHour % 24;
+    return {
+      hour: h,
+      label: `${String(shown).padStart(2, '0')}:${startMinute}`,
+      x: (h / 24) * svgWidth
+    };
+  });
 
   $: processedBlocks = timeline.map((block) => {
-    const startSec = parseSecondsInDay(block.start, reportDate);
-    const endSec = parseSecondsInDay(block.end, reportDate);
+    const startSec = parseSecondsInDay(block.start, reportDate, dayStart);
+    const endSec = parseSecondsInDay(block.end, reportDate, dayStart);
     const durationSecs = Math.max(0, endSec - startSec);
     const x = (startSec / 86400) * svgWidth;
     const rawW = ((endSec - startSec) / 86400) * svgWidth;

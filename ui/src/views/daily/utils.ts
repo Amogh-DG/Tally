@@ -1,4 +1,5 @@
-import { get_day, get_range_hours, type DayReport, type RangeHours } from '../../app/api';
+import { get_day, get_range_hours, get_settings, type DayReport, type RangeHours } from '../../app/api';
+import { trackingDate } from '../../app/logic';
 
 /**
  * Format seconds into human readable duration, e.g. "8h 0m", "1h 30m", "45s".
@@ -64,30 +65,12 @@ export function formatDateISO(d: Date): string {
 }
 
 /**
- * Parse an ISO timestamp to seconds from local midnight (0 to 86400).
+ * Seconds from the start of the report's day to an ISO timestamp (0 to 86400).
  * In mock mode, fixtures use UTC timestamps directly as display times.
  */
-export function parseSecondsInDay(isoString: string, reportDate: string): number {
-  if (!isoString) return 0;
-  if (isMockMode()) {
-    const match = isoString.match(/^(\d{4}-\d{2}-\d{2})T(\d{2}):(\d{2}):(\d{2})/);
-    if (match) {
-      const [, datePart, h, m, s] = match;
-      if (datePart === reportDate) {
-        return parseInt(h, 10) * 3600 + parseInt(m, 10) * 60 + parseInt(s, 10);
-      }
-    }
-    const d = new Date(isoString);
-    const dayStart = new Date(reportDate + 'T00:00:00Z');
-    const diff = (d.getTime() - dayStart.getTime()) / 1000;
-    return Math.max(0, Math.min(86400, diff));
-  }
-
-  const d = new Date(isoString);
-  const [y, mo, da] = reportDate.split('-').map(Number);
-  const localMidnight = new Date(y, mo - 1, da, 0, 0, 0, 0);
-  const diff = (d.getTime() - localMidnight.getTime()) / 1000;
-  return Math.max(0, Math.min(86400, diff));
+export function parseSecondsInDay(isoString: string, reportDate: string, dayStart: string): number {
+  const begin = Date.parse(`${reportDate}T${dayStart}:00${isMockMode() ? 'Z' : ''}`);
+  return Math.max(0, Math.min(86400, (Date.parse(isoString) - begin) / 1000));
 }
 
 /**
@@ -141,6 +124,21 @@ export function isMockMode(): boolean {
     typeof window === 'undefined' ||
     !(window as any).__TAURI_INTERNALS__
   );
+}
+
+/**
+ * The start of day as "HH:MM". Reports also fall back to midnight when the settings cannot be read.
+ */
+export async function loadDayStart(): Promise<string> {
+  return await get_settings().then((s) => s.day_start.padStart(5, '0'), () => '00:00');
+}
+
+/**
+ * Today as Tally counts it: before the start of day it is still yesterday.
+ */
+export async function loadToday(): Promise<string> {
+  if (isMockMode()) return '2026-11-23';
+  return trackingDate(new Date(), await loadDayStart());
 }
 
 /**
