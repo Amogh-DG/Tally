@@ -28,7 +28,7 @@ pub struct ClientConfig {
 impl Default for ClientConfig {
     fn default() -> Self {
         Self {
-            base_url: "http://127.0.0.1:5600".to_string(),
+            base_url: "http://127.0.0.1:5610".to_string(),
             queue_dir: PathBuf::from("queue"),
             commit_interval_secs: 10,
         }

@@ -27,16 +27,24 @@ It operates seamlessly as a background system tray utility with an embedded REST
   - In-memory event pulse merge reduces disk writes.
   - Queued heartbeats buffer to an offline disk queue if the database/server is busy or restarting.
 - **System Tray Integration**:
-  - Right-click tray menu displays real-time active hours for today (`Today: Xh Ym`, refreshed every minute).
+  - Right-click tray menu displays real-time active hours for today (`Today: Xh Ym`, refreshed every minute) and the progress of your daily goals.
+  - Start or stop a focus session, and pause or resume tracking, from the tray menu.
   - One-click launch into the desktop dashboard.
   - Automatic autostart initialization on first launch (`HKCU\Software\Microsoft\Windows\CurrentVersion\Run`).
   - Clean shutdown flushing buffered heartbeats before process exit.
+- **To-do List**: Tasks with due times, a Windows notification when one is due, and the real focused time spent on each.
+- **Focus & Blocking**:
+  - Timed focus sessions with a summary at the end.
+  - A block list of apps, window titles and sites, with optional daily limits. Tally warns first and minimizes the window 10 seconds later.
+- **Categories & Goals**: Your own category rules, daily goals ("at least" or "at most"), a weekly comparison, an evening recap and break reminders.
+- **Never-record List**: Apps, titles and sites that match are never stored.
+- **Firefox Extension** ([`extension/`](extension/README.md)): Records the real site instead of the window title, and blocks a single tab instead of minimizing the whole browser.
 - **Interactive Dashboard (Tauri v2 + Svelte)**:
   - **Daily View**: 24-hour visual SVG timeline, breakdown of top applications, and 7-day / 30-day activity trends.
   - **Sites & Applications**: Deep drill-down into window titles, sub-tasks, and domains with fuzzy search powered by `nucleo`.
   - **Dark / Light Theme**: Native OS theme detection (`prefers-color-scheme`) with smooth styling.
   - **JSON Export**: Export raw events and computed metrics for custom analytics or backups.
-- **ActivityWatch Compatible API**: Local REST server on `http://127.0.0.1:5600` compatible with ActivityWatch bucket and heartbeat endpoints (`/api/0/buckets`, `/heartbeat`, `/events`).
+- **ActivityWatch Compatible API**: Local REST server on `http://127.0.0.1:5610` compatible with ActivityWatch bucket and heartbeat endpoints (`/api/0/buckets`, `/heartbeat`, `/events`).
 
 ---
 
@@ -62,7 +70,7 @@ This creates `dist/tidemark-portable/` containing:
 3. Right-click the tray icon and select **Open the UI** (or left-click the icon).
 
 > [!TIP]
-> `tm-watcher.exe` automatically spawns and manages `tm-server.exe` under the hood if it isn't already running. When you click **Quit** in the tray, both stop cleanly after flushing heartbeats.
+> `tm-watcher.exe` runs the server itself, so you do not need to start `tm-server.exe`. When you click **Quit** in the tray, it stops cleanly after flushing heartbeats.
 
 ---
 
@@ -78,12 +86,13 @@ Tally/
 │   ├── ty-afk/         # Win32 GetLastInputInfo idle detection
 │   ├── ty-merge/       # Pulse-time heartbeat merging algorithm
 │   ├── ty-store/       # SQLite storage engine with WAL mode and indexing
-│   ├── ty-server/      # Local Axum REST server (127.0.0.1:5600)
+│   ├── ty-server/      # Local Axum REST server (127.0.0.1:5610)
 │   ├── ty-client/      # Resilient HTTP client with local disk retry queue
 │   ├── ty-analytics/   # Pure analytics engine (time slicing, timelines, fuzzy search)
 │   ├── ty-settings/    # JSON settings manager with %APPDATA% expansion
 │   ├── ty-tray/        # Windows system tray menu, loop, and autostart registry
 │   └── ty-watcher/     # Unified background daemon orchestrating sensing, server & tray
+├── extension/          # Firefox extension (plain JavaScript, no build step)
 ├── ui/                 # Frontend dashboard (Tauri v2 + Svelte + Vite + Chart.js)
 ├── scripts/            # Packaging and test utilities
 └── docs/               # Architecture contracts and specifications
@@ -94,7 +103,7 @@ flowchart TD
     UserInput[User Activity / Keyboard / Mouse] --> WinWatch[ty-winwatch & ty-afk]
     WinWatch --> Watcher[tm-watcher Daemon]
     Watcher --> ClientQueue[ty-client Disk Queue]
-    ClientQueue -->|Heartbeat HTTP| Server[tm-server :5600]
+    ClientQueue -->|Heartbeat HTTP| Server[ty-server :5610]
     Server --> Storage[(SQLite tally.db)]
     Storage --> Analytics[ty-analytics Engine]
     Analytics --> UI[tidemark-ui Desktop App]
@@ -150,17 +159,32 @@ Tally configuration is loaded on startup from `%APPDATA%\Tally\settings.json`. I
 {
   "afk_timeout_secs": 180,
   "day_start": "00:00",
-  "port": 5600,
+  "port": 5610,
   "extension_origins": [],
-  "data_dir": "%APPDATA%\\Tally\\data"
+  "data_dir": "%APPDATA%\\Tally\\data",
+  "private_patterns": [],
+  "block_rules": [],
+  "categories": [{ "name": "Work", "patterns": ["code.exe", "github"], "goal_mins": null, "goal_kind": "at_least" }],
+  "break_reminder_mins": 90,
+  "recap_time": "21:00",
+  "version": 1
 }
 ```
 
 ### Config Options:
 - `afk_timeout_secs`: Seconds of user inactivity before switching to idle state (default: `180`). Changes take effect within 10s without restarting the watcher.
 - `day_start`: Time string (e.g. `"00:00"` or `"04:00"`) defining when a new 24-hour reporting day begins. Useful if you work past midnight.
-- `port`: Local port for `tm-server` (default: `5600`).
+- `port`: Local port for the server (default: `5610`). ActivityWatch uses `5600`, so both can run at the same time.
 - `data_dir`: Directory for the SQLite database (`tally.db`) and client retry queue.
+- `private_patterns`: Windows and sites that match are never recorded.
+- `block_rules`: Entries like `{ "pattern": "youtube.com", "daily_limit_mins": 30 }`. Each is blocked during focus sessions, and also once its daily limit is used up. `null` means no limit, `0` means always blocked.
+- `categories`: The first category with a matching pattern gets the time. `goal_mins` is the daily goal, `goal_kind` is `"at_least"` or `"at_most"`.
+- `break_reminder_mins`: Minutes without a break before a reminder. `0` turns it off.
+- `recap_time`: Time of the evening recap. `""` turns it off.
+
+You can change everything except the port, the data directory and the extension origins in the dashboard. The default file also contains the Social, Video and Games categories.
+
+A pattern matches the app name, any part of the window title, or the site, so a short word can match too much.
 
 ---
 
@@ -177,6 +201,7 @@ Tally configuration is loaded on startup from `%APPDATA%\Tally\settings.json`. I
 | `POST` | `/api/0/buckets/<id>/heartbeat?pulsetime=<secs>` | Send a heartbeat event (merged automatically) |
 | `GET` | `/api/0/buckets/<id>/events?start=&end=&limit=` | Query events for a time window |
 | `GET` | `/api/0/buckets/<id>/events/count` | Total count of events in a bucket |
+| `GET` | `/api/0/tally/browser-policy` | What the browser extension must block or not record right now |
 
 ---
 
@@ -185,7 +210,7 @@ Tally configuration is loaded on startup from `%APPDATA%\Tally\settings.json`. I
 - [x] Phase 1: Core Rust architecture (`ty-types`, `ty-store`, `ty-merge`, `ty-server`, `ty-client`, `ty-analytics`).
 - [x] Phase 2: Windows native watcher (`ty-winwatch`, `ty-afk`, system tray, autostart, portable packaging).
 - [x] Phase 3: Tauri v2 desktop UI (timeline, search, daily breakdown, dark theme).
-- [ ] **Browser URL Tracking Extension**: Integration with Chrome and Firefox extensions for domain/tab tracking.
-- [ ] **Custom Rules & Categorization**: Automatic tagging (e.g. Work, Communication, Entertainment, Development) based on regex and rules.
-- [ ] **Privacy Filters**: Automatic title masking, domain ignore lists, and incognito suppression.
+- [x] Phase 4: To-do list, focus sessions and blocking, categories and goals, never-record list, Firefox extension.
+- [ ] **Chrome Extension**: The same site tracking and blocking for Chrome-based browsers.
+- [ ] **ActivityWatch Import**: Bring in history that ActivityWatch already recorded.
 - [ ] **SetWinEventHook**: Event-driven window hooks alongside active polling.
