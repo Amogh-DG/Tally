@@ -1,24 +1,38 @@
 use std::path::{Path, PathBuf};
-use serde::{Deserialize, Serialize};
+use serde::{de::DeserializeOwned, Deserialize, Serialize};
+
+pub type Error = Box<dyn std::error::Error + Send + Sync>;
+
+/// 5600 belongs to ActivityWatch, so Tally uses its own port.
+pub const DEFAULT_PORT: u16 = 5610;
+const ACTIVITYWATCH_PORT: u16 = 5600;
+const SETTINGS_VERSION: u32 = 1;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
+    /// 0 when missing: a file written before versioning, see `migrate`.
+    #[serde(default)]
+    pub version: u32,
     pub afk_timeout_secs: u64,
     pub day_start: String,
     pub port: u16,
     pub extension_origins: Vec<String>,
     pub data_dir: PathBuf,
+    /// Windows matching any of these are never recorded.
+    pub private_patterns: Vec<String>,
 }
 
 impl Default for Settings {
     fn default() -> Self {
         Self {
+            version: SETTINGS_VERSION,
             afk_timeout_secs: 180,
             day_start: "00:00".to_string(),
-            port: 5600,
+            port: DEFAULT_PORT,
             extension_origins: Vec::new(),
             data_dir: PathBuf::from(r"%APPDATA%\Tally\data"),
+            private_patterns: Vec::new(),
         }
     }
 }
@@ -27,6 +41,18 @@ impl Settings {
     /// Returns `data_dir` with environment variables like `%APPDATA%` expanded.
     pub fn resolved_data_dir(&self) -> PathBuf {
         expand_path(&self.data_dir)
+    }
+
+    /// Moves files written by older versions forward. Returns true if anything changed.
+    fn migrate(&mut self) -> bool {
+        if self.version >= SETTINGS_VERSION {
+            return false;
+        }
+        if self.port == ACTIVITYWATCH_PORT {
+            self.port = DEFAULT_PORT;
+        }
+        self.version = SETTINGS_VERSION;
+        true
     }
 }
 
@@ -96,44 +122,56 @@ pub fn settings_path() -> PathBuf {
     PathBuf::from("settings.json")
 }
 
-/// Loads settings from the default settings path.
-/// If the file is missing, creates it with default settings and returns them.
-pub fn load() -> Result<Settings, Box<dyn std::error::Error + Send + Sync>> {
-    load_from_path(settings_path())
-}
-
-/// Saves settings to the default settings path.
-pub fn save(settings: &Settings) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-    save_to_path(settings, settings_path())
-}
-
-/// Loads settings from a specific path.
-/// If the file does not exist, writes the default settings to the path and returns them.
-/// Tolerates missing fields (fills from defaults) and extra fields in JSON.
-pub fn load_from_path(path: impl AsRef<Path>) -> Result<Settings, Box<dyn std::error::Error + Send + Sync>> {
-    let path = path.as_ref();
-    if !path.exists() {
-        let defaults = Settings::default();
-        save_to_path(&defaults, path)?;
-        return Ok(defaults);
+/// Reads a JSON file, returning `T::default()` if it does not exist.
+pub fn read_json<T: DeserializeOwned + Default>(path: impl AsRef<Path>) -> Result<T, Error> {
+    match std::fs::read_to_string(path) {
+        Ok(content) => Ok(serde_json::from_str(&content)?),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(T::default()),
+        Err(e) => Err(e.into()),
     }
-
-    let content = std::fs::read_to_string(path)?;
-    let settings: Settings = serde_json::from_str(&content)?;
-    Ok(settings)
 }
 
-/// Saves settings to a specific path, creating any missing parent directories.
-pub fn save_to_path(settings: &Settings, path: impl AsRef<Path>) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+/// Writes a JSON file through a temporary file, so the other process never reads half a file.
+pub fn write_json<T: Serialize>(path: impl AsRef<Path>, value: &T) -> Result<(), Error> {
     let path = path.as_ref();
     if let Some(parent) = path.parent() {
         if !parent.as_os_str().is_empty() {
             std::fs::create_dir_all(parent)?;
         }
     }
-    let json = serde_json::to_string_pretty(settings)?;
-    std::fs::write(path, json)?;
+    let tmp = path.with_extension(format!("{}.tmp", std::process::id()));
+    std::fs::write(&tmp, serde_json::to_string_pretty(value)?)?;
+    std::fs::rename(&tmp, path)?;
     Ok(())
+}
+
+/// Loads settings from the default settings path.
+/// If the file is missing, creates it with default settings and returns them.
+pub fn load() -> Result<Settings, Error> {
+    load_from_path(settings_path())
+}
+
+/// Saves settings to the default settings path.
+pub fn save(settings: &Settings) -> Result<(), Error> {
+    save_to_path(settings, settings_path())
+}
+
+/// Loads settings from a specific path.
+/// If the file does not exist, writes the default settings to the path and returns them.
+/// Tolerates missing fields (fills from defaults) and extra fields in JSON.
+pub fn load_from_path(path: impl AsRef<Path>) -> Result<Settings, Error> {
+    let path = path.as_ref();
+    let is_new = !path.exists();
+    let mut settings: Settings = read_json(path)?;
+    if settings.migrate() || is_new {
+        save_to_path(&settings, path)?;
+    }
+    Ok(settings)
+}
+
+/// Saves settings to a specific path, creating any missing parent directories.
+pub fn save_to_path(settings: &Settings, path: impl AsRef<Path>) -> Result<(), Error> {
+    write_json(path, settings)
 }
 
 #[cfg(test)]
@@ -168,7 +206,7 @@ mod tests {
         let settings = Settings::default();
         assert_eq!(settings.afk_timeout_secs, 180);
         assert_eq!(settings.day_start, "00:00");
-        assert_eq!(settings.port, 5600);
+        assert_eq!(settings.port, DEFAULT_PORT);
         assert!(settings.extension_origins.is_empty());
         assert_eq!(settings.data_dir, PathBuf::from(r"%APPDATA%\Tally\data"));
     }
@@ -196,6 +234,8 @@ mod tests {
             port: 5700,
             extension_origins: vec!["moz-extension://test-id".to_string()],
             data_dir: PathBuf::from("D:\\custom\\tally\\data"),
+            private_patterns: vec!["bank".to_string()],
+            ..Settings::default()
         };
 
         save_to_path(&custom, &guard.path).expect("save should succeed");
@@ -225,7 +265,7 @@ mod tests {
         let guard = TempFileGuard::new("extra_fields");
         // JSON containing unexpected fields
         let extra_json = r#"{
-            "port": 5600,
+            "port": 5700,
             "afk_timeout_secs": 240,
             "day_start": "01:00",
             "extension_origins": [],
@@ -237,9 +277,29 @@ mod tests {
         fs::write(&guard.path, extra_json).expect("write file");
 
         let loaded = load_from_path(&guard.path).expect("should ignore extra fields");
-        assert_eq!(loaded.port, 5600);
+        assert_eq!(loaded.port, 5700);
         assert_eq!(loaded.afk_timeout_secs, 240);
         assert_eq!(loaded.day_start, "01:00");
+    }
+
+    #[test]
+    fn test_old_default_port_migrates_once() {
+        let guard = TempFileGuard::new("migrate");
+        fs::write(&guard.path, r#"{"port": 5600, "afk_timeout_secs": 240}"#).unwrap();
+        let loaded = load_from_path(&guard.path).unwrap();
+        assert_eq!((loaded.port, loaded.afk_timeout_secs), (DEFAULT_PORT, 240));
+
+        // Someone who picks 5600 afterwards keeps it.
+        save_to_path(&Settings { port: 5600, ..loaded }, &guard.path).unwrap();
+        assert_eq!(load_from_path(&guard.path).unwrap().port, 5600);
+    }
+
+    #[test]
+    fn test_corrupt_file_is_an_error_and_left_alone() {
+        let guard = TempFileGuard::new("corrupt");
+        fs::write(&guard.path, "{ nope").unwrap();
+        assert!(load_from_path(&guard.path).is_err());
+        assert_eq!(fs::read_to_string(&guard.path).unwrap(), "{ nope");
     }
 
     #[test]

@@ -22,7 +22,7 @@ pub struct ServerConfig {
 impl Default for ServerConfig {
     fn default() -> Self {
         Self {
-            port: 5600,
+            port: ty_settings::DEFAULT_PORT,
             data_dir: PathBuf::from("data"),
             extension_origins: Vec::new(),
         }

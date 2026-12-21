@@ -21,12 +21,17 @@ pub fn marker_path() -> PathBuf {
 ///
 /// NOTE: Windows registry operations in `ty_tray` are UNTESTED until executed on Windows.
 pub fn enable_autostart_on_first_run() -> Result<bool, Box<dyn std::error::Error + Send + Sync>> {
-    let path = marker_path();
-    enable_autostart_with_marker(&path)
+    enable_autostart_with_marker(&marker_path(), || {
+        let _ = ty_tray::enable_autostart();
+    })
 }
 
-/// Generalized helper for testing autostart initialization with a custom marker file path.
-pub fn enable_autostart_with_marker(marker_file: &Path) -> Result<bool, Box<dyn std::error::Error + Send + Sync>> {
+/// Same, with the marker path and the registration passed in, so tests cannot
+/// overwrite the real autostart entry.
+pub fn enable_autostart_with_marker(
+    marker_file: &Path,
+    register: impl FnOnce(),
+) -> Result<bool, Box<dyn std::error::Error + Send + Sync>> {
     if marker_file.exists() {
         return Ok(false);
     }
@@ -37,8 +42,7 @@ pub fn enable_autostart_with_marker(marker_file: &Path) -> Result<bool, Box<dyn 
         }
     }
 
-    // Call ty_tray autostart registration
-    let _ = ty_tray::enable_autostart();
+    register();
 
     // Mark as initialized
     std::fs::write(marker_file, b"initialized\n")?;
@@ -57,12 +61,15 @@ mod tests {
         assert!(!marker.exists());
 
         // First run should enable autostart and create marker
-        let res1 = enable_autostart_with_marker(&marker).expect("first run should succeed");
+        let mut calls = 0;
+        let res1 = enable_autostart_with_marker(&marker, || calls += 1).expect("first run should succeed");
         assert!(res1);
         assert!(marker.exists());
 
         // Second run should detect marker and do nothing
-        let res2 = enable_autostart_with_marker(&marker).expect("second run should succeed");
+        let res2 = enable_autostart_with_marker(&marker, || calls += 1)
+            .expect("second run should succeed");
         assert!(!res2);
+        assert_eq!(calls, 1);
     }
 }

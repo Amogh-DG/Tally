@@ -50,6 +50,8 @@ fn store_error_to_response(err: StoreError) -> Response {
 
 #[derive(Serialize)]
 struct ServerInfoResponse {
+    /// Tells Tally apart from ActivityWatch, which answers the same API.
+    app: &'static str,
     hostname: String,
     version: &'static str,
     testing: bool,
@@ -57,6 +59,7 @@ struct ServerInfoResponse {
 
 async fn get_info(State(state): State<Arc<ServerState>>) -> Response {
     Json(ServerInfoResponse {
+        app: "tally",
         hostname: state.server_hostname.clone(),
         version: env!("CARGO_PKG_VERSION"),
         testing: false,

@@ -16,6 +16,16 @@ use ty_analytics::{DayReport, Hit, RangeHours, SiteList, TimeRange};
 use ty_settings::Settings;
 use ty_types::Event;
 
+/// Points %APPDATA% at a temporary folder, so tests never touch the real settings.
+fn isolate_settings() {
+    static APPDATA: std::sync::OnceLock<tempfile::TempDir> = std::sync::OnceLock::new();
+    APPDATA.get_or_init(|| {
+        let dir = tempfile::tempdir().unwrap();
+        std::env::set_var("APPDATA", dir.path());
+        dir
+    });
+}
+
 /// Spawns a mock HTTP server returning configured JSON responses.
 /// Returns the base URL (e.g. `http://127.0.0.1:12345`) and request counter.
 async fn spawn_mock_server() -> (String, u16, Arc<AtomicUsize>) {
@@ -61,6 +71,7 @@ async fn spawn_mock_server() -> (String, u16, Arc<AtomicUsize>) {
                     (
                         "200 OK",
                         json!({
+                            "app": "tally",
                             "hostname": "test-host",
                             "version": "0.1.0",
                             "testing": true
@@ -265,8 +276,9 @@ fn test_dates_plumbing() {
 
 #[test]
 fn test_settings_plumbing() {
+    isolate_settings();
     let settings = Settings::default();
-    assert_eq!(settings.port, 5600);
+    assert_eq!(settings.port, ty_settings::DEFAULT_PORT);
     assert_eq!(settings.afk_timeout_secs, 180);
     assert_eq!(settings.day_start, "00:00");
 
@@ -274,11 +286,12 @@ fn test_settings_plumbing() {
     assert_eq!(saved, settings);
 
     let loaded = get_settings().expect("get_settings should succeed");
-    assert_eq!(loaded.port, 5600);
+    assert_eq!(loaded, settings);
 }
 
 #[tokio::test]
 async fn test_commands_error_handling() {
+    isolate_settings();
     // Malformed date returns a plain string error
     let invalid_date = get_day("invalid-date-format".to_string()).await;
     assert!(invalid_date.is_err());
@@ -387,7 +400,7 @@ fn test_fixtures_deserialization() {
     if settings_path.exists() {
         let content = fs::read_to_string(&settings_path).expect("read settings");
         let parsed: Settings = serde_json::from_str(&content).expect("parse settings");
-        assert_eq!(parsed.port, 5600);
+        assert_eq!(parsed.port, ty_settings::DEFAULT_PORT);
         assert_eq!(parsed.afk_timeout_secs, 180);
     }
 }

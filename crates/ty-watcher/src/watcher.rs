@@ -30,7 +30,7 @@ pub struct WatcherConfig {
 impl Default for WatcherConfig {
     fn default() -> Self {
         Self {
-            base_url: "http://127.0.0.1:5600".to_string(),
+            base_url: format!("http://127.0.0.1:{}", ty_settings::DEFAULT_PORT),
             queue_dir: PathBuf::from("data/client_queue"),
             hostname: crate::hostname::get_sanitized_hostname(),
             afk_timeout_secs: 180,

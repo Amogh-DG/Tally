@@ -46,12 +46,25 @@ impl TallyHttpClient {
         &self.base_url
     }
 
-    /// Checks whether the server is reachable and responds with 200 OK on /api/0/info.
+    /// Checks that the server on this port is reachable and really is Tally.
     pub async fn check_server_status(&self) -> bool {
+        self.require_tally().await.is_ok()
+    }
+
+    /// ActivityWatch answers the same API, so check the name before trusting the data.
+    async fn require_tally(&self) -> Result<(), String> {
         let url = format!("{}/api/0/info", self.base_url);
-        match self.client.get(&url).send().await {
-            Ok(resp) => resp.status().is_success(),
-            Err(_) => false,
+        let resp = self
+            .client
+            .get(&url)
+            .send()
+            .await
+            .map_err(|e| format!("Tally is not running ({} failed: {})", url, e))?;
+        let info: serde_json::Value = resp.json().await.unwrap_or_default();
+        if info["app"] == "tally" {
+            Ok(())
+        } else {
+            Err(format!("Another program is using Tally's address {}", self.base_url))
         }
     }
 
@@ -140,6 +153,7 @@ impl TallyHttpClient {
         start: Option<DateTime<Utc>>,
         end: Option<DateTime<Utc>>,
     ) -> Result<ClassifiedEvents, String> {
+        self.require_tally().await?;
         let buckets = self.fetch_buckets().await?;
         let categories = Self::classify_buckets(&buckets);
 

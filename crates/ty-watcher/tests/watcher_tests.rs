@@ -7,7 +7,7 @@ use tempfile::tempdir;
 use ty_server::{run as run_server, ServerConfig};
 use ty_watcher::{
     afk_bucket_id, compute_today_range, enable_autostart_with_marker, format_active_time,
-    sanitize_hostname, spawn_watcher_loop, window_bucket_id, WatcherConfig,
+    probe_port, sanitize_hostname, spawn_watcher_loop, window_bucket_id, PortOwner, WatcherConfig,
 };
 
 fn get_free_port() -> u16 {
@@ -38,11 +38,11 @@ fn test_autostart_marker_file() {
     let marker = temp_dir.path().join(".autostart_initialized");
 
     assert!(!marker.exists());
-    let enabled1 = enable_autostart_with_marker(&marker).expect("enable 1");
+    let enabled1 = enable_autostart_with_marker(&marker, || {}).expect("enable 1");
     assert!(enabled1);
     assert!(marker.exists());
 
-    let enabled2 = enable_autostart_with_marker(&marker).expect("enable 2");
+    let enabled2 = enable_autostart_with_marker(&marker, || {}).expect("enable 2");
     assert!(!enabled2);
 }
 
@@ -67,6 +67,8 @@ fn test_compute_today_range() {
 fn test_watcher_lifecycle_and_flush_on_stop() {
     let port = get_free_port();
     let temp = tempdir().expect("temp dir");
+    // The loop reads settings from %APPDATA%: keep it away from the real ones.
+    std::env::set_var("APPDATA", temp.path());
     let data_dir = temp.path().join("server_data");
     let queue_dir = temp.path().join("client_queue");
 
@@ -81,6 +83,9 @@ fn test_watcher_lifecycle_and_flush_on_stop() {
     let host = "test-host".to_string();
     let update_count = Arc::new(AtomicUsize::new(0));
     let update_clone = Arc::clone(&update_count);
+
+    assert_eq!(probe_port(&base_url), PortOwner::Tally);
+    assert_eq!(probe_port(&format!("http://127.0.0.1:{}", get_free_port())), PortOwner::Nobody);
 
     // 2. Spawn watcher with fast intervals
     let config = WatcherConfig {

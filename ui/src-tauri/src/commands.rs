@@ -144,7 +144,7 @@ pub fn set_settings(settings: Settings) -> Result<Settings, String> {
 
 #[tauri::command]
 pub async fn server_status() -> Result<ServerStatus, String> {
-    let port = ty_settings::load().map(|s| s.port).unwrap_or(5600);
+    let port = ty_settings::load().map(|s| s.port).unwrap_or(ty_settings::DEFAULT_PORT);
     let client = TallyHttpClient::from_port(port);
     let reachable = client.check_server_status().await;
     Ok(ServerStatus { reachable })

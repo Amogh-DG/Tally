@@ -15,6 +15,46 @@ pub use watcher::{spawn_watcher_loop, WatcherConfig, WatcherHandle};
 
 use ty_server::{run as run_server, ServerConfig, ServerHandle};
 
+/// Who answers on Tally's port.
+#[derive(Debug, PartialEq, Eq)]
+pub enum PortOwner {
+    Nobody,
+    Tally,
+    SomeoneElse,
+}
+
+pub fn probe_port(base_url: &str) -> PortOwner {
+    let agent = ureq::AgentBuilder::new()
+        .timeout_connect(Duration::from_millis(500))
+        .timeout_read(Duration::from_millis(500))
+        .build();
+    match agent.get(&format!("{base_url}/api/0/info")).call() {
+        Ok(resp) => match resp.into_json::<serde_json::Value>() {
+            Ok(info) if info["app"] == "tally" => PortOwner::Tally,
+            _ => PortOwner::SomeoneElse,
+        },
+        Err(ureq::Error::Transport(t)) if t.kind() == ureq::ErrorKind::ConnectionFailed => {
+            PortOwner::Nobody
+        }
+        Err(_) => PortOwner::SomeoneElse,
+    }
+}
+
+/// Returns false if another watcher already runs: two would record everything twice.
+fn is_only_instance() -> bool {
+    #[cfg(windows)]
+    unsafe {
+        use windows_sys::Win32::Foundation::{GetLastError, ERROR_ALREADY_EXISTS};
+        use windows_sys::Win32::System::Threading::CreateMutexW;
+        let name: Vec<u16> = "Local\\TallyWatcher\0".encode_utf16().collect();
+        // Never closed on purpose: Windows releases it when the process ends.
+        CreateMutexW(std::ptr::null(), 0, name.as_ptr());
+        GetLastError() != ERROR_ALREADY_EXISTS
+    }
+    #[cfg(not(windows))]
+    true
+}
+
 /// Main application entry point for the watcher.
 ///
 /// Lifecycle:
@@ -28,6 +68,11 @@ use ty_server::{run as run_server, ServerConfig, ServerHandle};
 /// NOTE: Windows sensing and tray logic are UNTESTED until executed on Windows.
 pub fn run_main() -> Result<(), Box<dyn std::error::Error>> {
     eprintln!("Starting Tally watcher...");
+
+    if !is_only_instance() {
+        eprintln!("Tally is already running; opening the UI instead.");
+        return ty_tray::open_ui().map_err(|e| e as Box<dyn std::error::Error>);
+    }
 
     // 1. Enable autostart on first run
     if let Err(e) = enable_autostart_on_first_run() {
@@ -44,16 +89,17 @@ pub fn run_main() -> Result<(), Box<dyn std::error::Error>> {
     let hostname = get_sanitized_hostname();
 
     // 3. Start server on launch (unless an external server is already running on the port)
-    let server_already_running = ureq::AgentBuilder::new()
-        .timeout_connect(Duration::from_millis(500))
-        .timeout_read(Duration::from_millis(500))
-        .build()
-        .get(&format!("{}/api/0/info", base_url))
-        .call()
-        .map(|r| r.status() == 200)
-        .unwrap_or(false);
+    let port_owner = probe_port(&base_url);
+    if port_owner == PortOwner::SomeoneElse {
+        let msg = format!(
+            "Port {port} is used by another program. Change \"port\" in {} and start Tally again.",
+            ty_settings::settings_path().display()
+        );
+        ty_tray::notify("Tally could not start", &msg);
+        return Err(msg.into());
+    }
 
-    let server_handle: Arc<Mutex<Option<ServerHandle>>> = if server_already_running {
+    let server_handle: Arc<Mutex<Option<ServerHandle>>> = if port_owner == PortOwner::Tally {
         eprintln!(
             "Existing tm-server detected on 127.0.0.1:{}; connecting without spawning embedded server.",
             port
