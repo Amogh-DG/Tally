@@ -21,6 +21,12 @@ pub fn run() {
             export_json,
             get_settings,
             set_settings,
+            get_todos,
+            save_todos,
+            get_focus,
+            start_focus,
+            stop_focus,
+            get_focus_stats,
             server_status
         ])
         .run(tauri::generate_context!())

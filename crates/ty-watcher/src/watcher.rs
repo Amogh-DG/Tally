@@ -19,6 +19,7 @@ use crate::active_time::{fetch_today, format_active_time};
 use crate::blocker::{BlockAction, Blocker, GRACE};
 use crate::focus::{active_rules, minutes_text, window_matches, FocusTracker};
 use crate::hostname::{afk_bucket_id, focus_bucket_id, window_bucket_id};
+use crate::nudges::{newly_due, reminder_text, Sent};
 use crate::tray::TrayUpdater;
 
 #[derive(Debug, Clone)]
@@ -162,6 +163,7 @@ struct Sensing {
     afk: AfkMonitor,
     focus: Option<FocusTracker>,
     blocker: Blocker,
+    sent: Sent,
     /// App in front at the last poll.
     front_app: Option<String>,
     /// Today's active seconds per block rule pattern.
@@ -188,6 +190,7 @@ impl Sensing {
             config,
             focus: None,
             blocker: Blocker::default(),
+            sent: Sent::load(ty_settings::settings_path().with_file_name("sent.json")),
             front_app: None,
             used_secs: HashMap::new(),
         }
@@ -212,6 +215,7 @@ impl Sensing {
             }
             if settings_poll.due(now) {
                 self.reload_settings();
+                self.remind();
             }
             if today_poll.due(now) {
                 self.update_today();
@@ -335,6 +339,18 @@ impl Sensing {
         if let Ok(settings) = ty_settings::load() {
             self.afk.set_timeout(settings.afk_timeout_secs);
             self.settings = settings;
+        }
+    }
+
+    fn remind(&mut self) {
+        match ty_settings::load_todos() {
+            Ok(todos) => {
+                let due = newly_due(&todos, Utc::now(), &mut self.sent);
+                if let Some((title, body)) = reminder_text(&due) {
+                    (self.config.notify)(&title, &body);
+                }
+            }
+            Err(e) => eprintln!("could not read the to-do list: {e}"),
         }
     }
 

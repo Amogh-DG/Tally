@@ -2,7 +2,9 @@ use std::path::{Path, PathBuf};
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 
 mod state;
-pub use state::{load_focus, save_focus, start_focus, FocusSession};
+pub use state::{
+    load_focus, load_todos, save_focus, save_todos, start_focus, FocusSession, Todo,
+};
 
 pub type Error = Box<dyn std::error::Error + Send + Sync>;
 

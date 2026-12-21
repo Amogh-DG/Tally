@@ -147,6 +147,18 @@ impl TallyHttpClient {
             .map_err(|e| format!("Failed to parse events JSON for bucket {}: {}", bucket_id, e))
     }
 
+    /// Fetches all focus session events ever recorded.
+    pub async fn fetch_focus_events(&self) -> Result<Vec<Event>, String> {
+        self.require_tally().await?;
+        let mut events = Vec::new();
+        for (id, bucket) in self.fetch_buckets().await? {
+            if bucket.bucket_type == "tally.focus" {
+                events.extend(self.fetch_events(&id, None, None).await?);
+            }
+        }
+        Ok(events)
+    }
+
     /// Discovers buckets and fetches events across all window, AFK, and web buckets.
     pub async fn fetch_all_events(
         &self,

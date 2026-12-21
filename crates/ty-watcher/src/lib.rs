@@ -3,6 +3,7 @@ pub mod autostart;
 pub mod blocker;
 pub mod focus;
 pub mod hostname;
+pub mod nudges;
 pub mod tray;
 pub mod watcher;
 

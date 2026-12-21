@@ -11,6 +11,24 @@ fn state_path(name: &str) -> PathBuf {
     settings_path().with_file_name(name)
 }
 
+/// A task in the to-do list. Only the UI writes the list; the watcher reads it for reminders.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Todo {
+    pub id: String,
+    pub title: String,
+    pub due: Option<DateTime<Utc>>,
+    pub done_at: Option<DateTime<Utc>>,
+    pub created: DateTime<Utc>,
+}
+
+pub fn load_todos() -> Result<Vec<Todo>, Error> {
+    read_json(state_path("todos.json"))
+}
+
+pub fn save_todos(todos: &[Todo]) -> Result<(), Error> {
+    write_json(state_path("todos.json"), &todos)
+}
+
 /// A running focus session. Started and stopped by the UI or the tray, ended by the watcher.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FocusSession {
