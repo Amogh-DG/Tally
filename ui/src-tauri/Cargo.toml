@@ -17,6 +17,7 @@ reqwest = { version = "0.12", features = ["json"] }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 tauri = { version = "2", features = [] }
+tauri-plugin-single-instance = "2"
 ty-analytics = { path = "../../crates/ty-analytics" }
 ty-settings = { path = "../../crates/ty-settings" }
 ty-types = { path = "../../crates/ty-types" }

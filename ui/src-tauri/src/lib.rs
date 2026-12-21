@@ -7,6 +7,14 @@ pub use commands::*;
 
 pub fn run() {
     tauri::Builder::default()
+        // Two windows would overwrite each other's to-do list, so a second start shows the first one.
+        .plugin(tauri_plugin_single_instance::init(|app, _, _| {
+            use tauri::Manager;
+            if let Some(window) = app.get_webview_window("main") {
+                let _ = window.unminimize();
+                let _ = window.set_focus();
+            }
+        }))
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::CloseRequested { .. } | tauri::WindowEvent::Destroyed = event {
                 use tauri::Manager;
