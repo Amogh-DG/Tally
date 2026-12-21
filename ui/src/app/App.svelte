@@ -3,6 +3,7 @@
   import DailyView from '../views/daily/View.svelte';
   import TodoView from '../views/todo/View.svelte';
   import FocusView from '../views/focus/View.svelte';
+  import GoalsView from '../views/goals/View.svelte';
   import SitesView from '../views/sites/View.svelte';
   import SettingsView from '../views/settings/View.svelte';
   import { isDarkMode } from './theme';
@@ -28,6 +29,12 @@
       title: 'Run focus sessions and block distractions',
       view: FocusView,
       icon: 'M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zM12 6a6 6 0 1 0 0 12 6 6 0 0 0 0-12zM12 11a1 1 0 1 0 0 2 1 1 0 0 0 0-2z'
+    },
+    {
+      label: 'Goals',
+      title: 'Compare your time with your goals',
+      view: GoalsView,
+      icon: 'M18 20V10M12 20V4M6 20v-6'
     },
     {
       label: 'Sites',
