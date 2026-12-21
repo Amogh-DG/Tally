@@ -1,11 +1,12 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onDestroy, onMount } from 'svelte';
   import {
     get_settings,
-    set_settings,
+    update_settings,
     export_json,
     type Settings
   } from '../../app/api';
+  import { toLines, trackingDate } from '../../app/logic';
 
   let currentSettings: Settings | null = null;
   let loading = true;
@@ -17,23 +18,20 @@
   // Form model
   let afkTimeoutSecs: number = 180;
   let dayStart: string = '00:00';
-  let port: number = 5600;
+  let port: number = 5610;
   let dataDir: string = '%APPDATA%\\Tally\\data';
   let extensionOrigins: string[] = [];
+  let privatePatterns = '';
+  let breakReminderMins: number = 90;
+  let recapTime = '21:00';
 
   // Validation errors
   let validationErrors: { afk?: string; dayStart?: string } = {};
 
   // JSON Export state
-  function localDateISO(d: Date): string {
-    const y = d.getFullYear();
-    const m = String(d.getMonth() + 1).padStart(2, '0');
-    const day = String(d.getDate()).padStart(2, '0');
-    return `${y}-${m}-${day}`;
-  }
-  let exportFrom = localDateISO(new Date());
-  let exportTo = localDateISO(new Date());
-  let exportPath = `tally-export-${exportTo}.json`;
+  let exportFrom = '';
+  let exportTo = '';
+  let exportPath = '';
   let exporting = false;
   let exportResultMsg: string | null = null;
   let exportErrorMsg: string | null = null;
@@ -56,15 +54,18 @@
     loadSettings();
   });
 
+  onDestroy(() => clearTimeout(successTimer));
+
   async function loadSettings() {
     loading = true;
     errorMsg = null;
     try {
       const data = await get_settings();
       currentSettings = data;
-      afkTimeoutSecs = data.afk_timeout_secs;
-      dayStart = data.day_start || '00:00';
-      port = data.port || 5600;
+      fillForm(data);
+      exportFrom = exportTo = trackingDate(new Date(), dayStart);
+      exportPath = `tally-export-${exportTo}.json`;
+      port = data.port || 5610;
       dataDir = data.data_dir || '%APPDATA%\\Tally\\data';
       extensionOrigins = data.extension_origins || [];
     } catch (err: any) {
@@ -72,6 +73,14 @@
     } finally {
       loading = false;
     }
+  }
+
+  function fillForm(data: Settings) {
+    afkTimeoutSecs = data.afk_timeout_secs;
+    dayStart = data.day_start || '00:00';
+    privatePatterns = data.private_patterns.join('\n');
+    breakReminderMins = data.break_reminder_mins;
+    recapTime = data.recap_time;
   }
 
   function validate(): boolean {
@@ -103,27 +112,16 @@
     clearTimeout(successTimer);
 
     try {
-      const payload: Settings = {
+      currentSettings = await update_settings({
         afk_timeout_secs: Math.round(Number(afkTimeoutSecs)),
         day_start: dayStart.trim(),
-        port: port,
-        extension_origins: extensionOrigins,
-        data_dir: dataDir
-      };
+        private_patterns: toLines(privatePatterns),
+        break_reminder_mins: breakReminderMins,
+        recap_time: recapTime
+      });
+      fillForm(currentSettings);
 
-      const result = await set_settings(payload);
-
-      // Support mock round-trip persistence by syncing the referenced object
-      if (currentSettings) {
-        Object.assign(currentSettings, result);
-      } else {
-        currentSettings = result;
-      }
-
-      afkTimeoutSecs = result.afk_timeout_secs;
-      dayStart = result.day_start;
-
-      successMsg = `Settings saved successfully (AFK: ${result.afk_timeout_secs}s, Day start: ${result.day_start})`;
+      successMsg = 'Settings saved.';
       successTimer = setTimeout(() => {
         successMsg = null;
       }, 5000);
@@ -135,15 +133,17 @@
   }
 
   function resetToDefaults() {
+    // The private list stays: it is personal data, not a preference.
     afkTimeoutSecs = 180;
     dayStart = '00:00';
+    breakReminderMins = 90;
+    recapTime = '21:00';
     validationErrors = {};
   }
 
   function discardChanges() {
     if (currentSettings) {
-      afkTimeoutSecs = currentSettings.afk_timeout_secs;
-      dayStart = currentSettings.day_start;
+      fillForm(currentSettings);
       validationErrors = {};
     }
   }
@@ -151,17 +151,16 @@
   $: hasChanges =
     currentSettings !== null &&
     (afkTimeoutSecs !== currentSettings.afk_timeout_secs ||
-      dayStart !== currentSettings.day_start);
+      dayStart !== currentSettings.day_start ||
+      privatePatterns !== currentSettings.private_patterns.join('\n') ||
+      breakReminderMins !== currentSettings.break_reminder_mins ||
+      recapTime !== currentSettings.recap_time);
 </script>
 
-<div class="settings-container">
-  <header class="settings-header">
-    <div class="title-section">
-      <h1 class="view-title">Settings</h1>
-      <p class="view-subtitle">
-        Configure tracking parameters, AFK detection, and daily roll-over.
-      </p>
-    </div>
+<div class="page">
+  <header>
+    <h1 class="view-title">Settings</h1>
+    <p class="view-subtitle">Choose what Tally records, when a day starts and when it reminds you.</p>
   </header>
 
   <!-- Notification banners -->
@@ -211,6 +210,9 @@
       <div class="spinner"></div>
       <p>Loading settings...</p>
     </div>
+  {:else if !currentSettings}
+    <!-- Saving a form that never loaded would overwrite the real settings -->
+    <div><button type="button" class="btn" on:click={loadSettings}>Try again</button></div>
   {:else}
     <form class="settings-form" on:submit|preventDefault={handleSave}>
       <!-- Section 1: AFK Timeout -->
@@ -386,7 +388,52 @@
         </div>
       </section>
 
-      <!-- Section 3: Read-only Server & System Info -->
+      <!-- Section 3: Private patterns -->
+      <section class="card-section">
+        <div class="card-header">
+          <div class="section-badge">3</div>
+          <div class="header-text">
+            <h2 class="card-title">Private</h2>
+            <p class="card-description">
+              Windows and tabs that match an entry are never recorded. An entry matches the app name, the
+              window title or the site, so a short word can match too much.
+            </p>
+          </div>
+        </div>
+
+        <label class="field-group">
+          <span class="field-label">Apps, title words and sites, one per line</span>
+          <textarea class="text-input" rows="4" placeholder="mybank.com" bind:value={privatePatterns}></textarea>
+        </label>
+      </section>
+
+      <!-- Section 4: Reminders -->
+      <section class="card-section">
+        <div class="card-header">
+          <div class="section-badge">4</div>
+          <div class="header-text">
+            <h2 class="card-title">Reminders</h2>
+            <p class="card-description">
+              Tally can tell you to take a break and show a short recap of your day.
+            </p>
+          </div>
+        </div>
+
+        <div class="info-grid">
+          <label class="field-group">
+            <span class="field-label">Break reminder after (minutes)</span>
+            <input class="text-input" type="number" required min="0" max="1440" bind:value={breakReminderMins} />
+            <span class="field-hint">Time without a break. 0 turns it off.</span>
+          </label>
+          <label class="field-group">
+            <span class="field-label">Daily recap at</span>
+            <input class="text-input" type="time" bind:value={recapTime} />
+            <span class="field-hint">Leave it blank to turn it off.</span>
+          </label>
+        </div>
+      </section>
+
+      <!-- Section 5: Read-only Server & System Info -->
       <section class="card-section secondary">
         <div class="card-header">
           <div class="header-text">
@@ -415,10 +462,10 @@
         </div>
       </section>
 
-      <!-- Section 4: Data Export -->
+      <!-- Section 6: Data Export -->
       <section class="card-section">
         <div class="card-header">
-          <div class="section-badge">3</div>
+          <div class="section-badge">5</div>
           <div class="header-text">
             <h2 class="card-title">Export JSON</h2>
             <p class="card-description">
@@ -442,7 +489,6 @@
               id="export-path"
               type="text"
               class="text-input"
-              style="width: 100%; padding-right: 0.75rem;"
               bind:value={exportPath}
             />
           </div>
@@ -458,7 +504,7 @@
         <div>
           <button
             type="button"
-            class="action-btn secondary"
+            class="btn"
             on:click={handleExport}
             disabled={exporting || !exportPath.trim()}
           >
@@ -472,7 +518,7 @@
         <div class="left-actions">
           <button
             type="button"
-            class="action-btn secondary"
+            class="btn"
             on:click={resetToDefaults}
             disabled={saving}
           >
@@ -481,7 +527,7 @@
           {#if hasChanges}
             <button
               type="button"
-              class="action-btn secondary"
+              class="btn"
               on:click={discardChanges}
               disabled={saving}
             >
@@ -492,7 +538,7 @@
 
         <button
           type="submit"
-          class="action-btn primary"
+          class="btn primary"
           disabled={saving}
         >
           {#if saving}
@@ -513,51 +559,6 @@
 </div>
 
 <style>
-  .settings-container {
-    padding: 1.75rem 2rem;
-    max-width: 860px;
-    margin: 0 auto;
-    display: flex;
-    flex-direction: column;
-    gap: 1.5rem;
-  }
-
-  .view-title {
-    font-size: 1.6rem;
-    font-weight: 700;
-    margin: 0 0 0.25rem 0;
-    color: var(--text-primary);
-    letter-spacing: -0.02em;
-  }
-
-  .view-subtitle {
-    font-size: 0.9rem;
-    color: var(--text-secondary);
-    margin: 0;
-  }
-
-  /* Banners */
-  .banner {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    padding: 0.75rem 1rem;
-    border-radius: var(--radius-md);
-    font-size: 0.88rem;
-    animation: fadeIn 0.15s ease-out;
-  }
-
-  @keyframes fadeIn {
-    from {
-      opacity: 0;
-      transform: translateY(-4px);
-    }
-    to {
-      opacity: 1;
-      transform: translateY(0);
-    }
-  }
-
   .banner-content {
     display: flex;
     align-items: center;
@@ -580,38 +581,10 @@
     border-radius: var(--radius-sm);
   }
 
-  .banner.success {
-    background-color: var(--success-bg);
-    border: 1px solid var(--success-border);
-    color: var(--success-text);
-  }
-
-  .banner.error {
-    background-color: #fde8e8;
-    border: 1px solid #f98080;
-    color: #9b1c1c;
-  }
-
-  /* Form and cards */
   .settings-form {
     display: flex;
     flex-direction: column;
     gap: 1.25rem;
-  }
-
-  .card-section {
-    background-color: var(--bg-card);
-    border: 1px solid var(--border-color);
-    border-radius: var(--radius-lg);
-    padding: 1.25rem 1.5rem;
-    display: flex;
-    flex-direction: column;
-    gap: 1.15rem;
-    box-shadow: var(--shadow-sm);
-  }
-
-  .card-section.secondary {
-    background-color: var(--bg-card-subtle);
   }
 
   .card-header {
@@ -639,35 +612,9 @@
     flex: 1;
   }
 
-  .card-title {
-    font-size: 1.05rem;
-    font-weight: 600;
-    margin: 0 0 0.25rem 0;
-    color: var(--text-primary);
-  }
-
   .card-title.muted {
     font-size: 0.95rem;
     color: var(--text-secondary);
-  }
-
-  .card-description {
-    font-size: 0.84rem;
-    color: var(--text-secondary);
-    margin: 0;
-    line-height: 1.4;
-  }
-
-  .field-group {
-    display: flex;
-    flex-direction: column;
-    gap: 0.45rem;
-  }
-
-  .field-label {
-    font-size: 0.84rem;
-    font-weight: 600;
-    color: var(--text-primary);
   }
 
   .input-with-presets {
@@ -683,25 +630,13 @@
     align-items: center;
   }
 
-  .text-input {
-    padding: 0.5rem 2rem 0.5rem 0.75rem;
-    background-color: var(--input-bg);
-    border: 1px solid var(--input-border);
-    border-radius: var(--radius-md);
-    font-size: 0.9rem;
-    color: var(--text-primary);
+  .input-unit-wrapper .text-input {
     width: 140px;
-    outline: none;
-    transition: border-color 0.15s ease, box-shadow 0.15s ease;
+    padding-right: 2rem;
   }
 
-  .text-input:focus {
-    border-color: var(--input-focus-border);
-    box-shadow: 0 0 0 2px var(--accent-light);
-  }
-
-  .text-input.has-error {
-    border-color: #e02424;
+  .info-grid .text-input {
+    width: 100%;
   }
 
   .unit-label {
@@ -710,46 +645,6 @@
     font-size: 0.8rem;
     color: var(--text-muted);
     pointer-events: none;
-  }
-
-  .preset-chips {
-    display: flex;
-    gap: 0.35rem;
-    flex-wrap: wrap;
-  }
-
-  .chip-btn {
-    padding: 0.35rem 0.65rem;
-    font-size: 0.78rem;
-    border: 1px solid var(--border-color);
-    background-color: var(--bg-card);
-    color: var(--text-secondary);
-    border-radius: var(--radius-md);
-    cursor: pointer;
-    transition: all 0.12s ease;
-  }
-
-  .chip-btn:hover {
-    background-color: var(--item-hover-bg);
-    color: var(--text-primary);
-  }
-
-  .chip-btn.selected {
-    background-color: var(--accent-light);
-    border-color: var(--accent);
-    color: var(--accent);
-    font-weight: 600;
-  }
-
-  .field-hint {
-    font-size: 0.78rem;
-    color: var(--text-muted);
-  }
-
-  .field-error {
-    font-size: 0.78rem;
-    color: #e02424;
-    font-weight: 500;
   }
 
   /* Info Grid */
@@ -801,44 +696,6 @@
   .left-actions {
     display: flex;
     gap: 0.5rem;
-  }
-
-  .action-btn {
-    display: flex;
-    align-items: center;
-    gap: 0.5rem;
-    padding: 0.6rem 1.15rem;
-    font-size: 0.88rem;
-    font-weight: 600;
-    border-radius: var(--radius-md);
-    cursor: pointer;
-    transition: all 0.15s ease;
-    border: 1px solid transparent;
-  }
-
-  .action-btn.primary {
-    background-color: var(--accent);
-    color: var(--accent-text);
-  }
-
-  .action-btn.primary:hover:not(:disabled) {
-    background-color: var(--accent-hover);
-  }
-
-  .action-btn.primary:disabled {
-    opacity: 0.65;
-    cursor: not-allowed;
-  }
-
-  .action-btn.secondary {
-    background-color: var(--bg-card);
-    border-color: var(--border-color);
-    color: var(--text-secondary);
-  }
-
-  .action-btn.secondary:hover:not(:disabled) {
-    background-color: var(--item-hover-bg);
-    color: var(--text-primary);
   }
 
   .btn-icon {
