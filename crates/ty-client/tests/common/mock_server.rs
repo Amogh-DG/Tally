@@ -146,6 +146,8 @@ fn handle_connection(
     handler: &mut (dyn FnMut(&MockRequest) -> MockResponse + Send),
     requests: &Arc<Mutex<Vec<MockRequest>>>,
 ) {
+    // Windows: accepted sockets inherit the listener's non-blocking mode, which cuts requests short.
+    let _ = stream.set_nonblocking(false);
     let _ = stream.set_read_timeout(Some(Duration::from_millis(500)));
     let _ = stream.set_write_timeout(Some(Duration::from_millis(500)));
 
