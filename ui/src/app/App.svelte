@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import DailyView from '../views/daily/View.svelte';
+  import TodoView from '../views/todo/View.svelte';
   import FocusView from '../views/focus/View.svelte';
   import SitesView from '../views/sites/View.svelte';
   import SettingsView from '../views/settings/View.svelte';
@@ -15,6 +16,12 @@
       title: 'View daily activity and timeline',
       view: DailyView,
       icon: 'M5 4h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2zM16 2v4M8 2v4M3 10h18'
+    },
+    {
+      label: 'To-do',
+      title: 'Plan tasks and see the time they took',
+      view: TodoView,
+      icon: 'M9 11l3 3L22 4M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11'
     },
     {
       label: 'Focus',
