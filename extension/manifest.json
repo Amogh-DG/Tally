@@ -1,0 +1,17 @@
+{
+  "manifest_version": 2,
+  "name": "Tally",
+  "version": "1.0.0",
+  "description": "Tells Tally on this computer which site is open, and blocks distracting sites when Tally says so.",
+  "icons": { "48": "icon.svg", "96": "icon.svg" },
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "tally@tally.local",
+      "strict_min_version": "140.0",
+      "data_collection_permissions": { "required": ["browsingActivity"] }
+    }
+  },
+  "incognito": "not_allowed",
+  "permissions": ["tabs", "http://127.0.0.1/*"],
+  "background": { "scripts": ["match.js", "background.js"], "persistent": true }
+}

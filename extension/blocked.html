@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <!-- Tally matches window titles, so never put a site name in this one. -->
+    <title>Blocked right now</title>
+    <link rel="icon" href="icon.svg">
+    <style>
+      :root {
+        color-scheme: light dark;
+        --accent: light-dark(#0067b8, #60cdff);
+      }
+      body {
+        min-height: 100vh;
+        margin: 0;
+        display: grid;
+        place-items: center;
+        text-align: center;
+        font: 16px/1.5 "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
+        background: light-dark(#f3f3f3, #202020);
+        color: light-dark(#1c1c1c, #f5f5f5);
+      }
+      main { padding: 24px; }
+      h1 { margin: 0 0 24px; font-size: 24px; font-weight: 600; }
+      p { min-height: 1.5em; margin: 16px 0 0; color: light-dark(#5e5e5e, #cccccc); }
+      button {
+        padding: 8px 20px;
+        border: 0;
+        border-radius: 6px;
+        font: inherit;
+        background: var(--accent);
+        color: light-dark(#ffffff, #000000);
+        cursor: pointer;
+      }
+      button:hover { background: light-dark(#005a9e, #4cc2fc); }
+      button:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>This site is blocked right now</h1>
+      <button type="button">Try again</button>
+      <p role="status"></p>
+    </main>
+    <script src="match.js"></script>
+    <script src="blocked.js"></script>
+  </body>
+</html>
