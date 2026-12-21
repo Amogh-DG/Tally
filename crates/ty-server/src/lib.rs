@@ -114,6 +114,7 @@ pub fn run_with_store(config: ServerConfig, store: Box<dyn Store>) -> ServerHand
         server_hostname,
         extension_origins: config.extension_origins,
         store_client,
+        browser_policy: Mutex::new(None),
     });
 
     let app = routes::create_router(state);

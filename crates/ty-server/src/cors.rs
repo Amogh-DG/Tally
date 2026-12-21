@@ -1,17 +1,23 @@
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
+use std::time::Instant;
 use axum::{
     extract::{Request, State},
     http::{header, HeaderValue, Method, StatusCode},
     middleware::Next,
     response::{IntoResponse, Response},
 };
+use ty_types::BrowserPolicy;
 
 pub struct ServerState {
     pub port: u16,
     pub server_hostname: String,
     pub extension_origins: Vec<String>,
     pub store_client: crate::worker::StoreClient,
+    /// Latest policy and when the watcher sent it.
+    pub browser_policy: Mutex<Option<(Instant, BrowserPolicy)>>,
 }
+
+pub const BROWSER_POLICY_PATH: &str = "/api/0/tally/browser-policy";
 
 pub async fn cors_middleware(
     State(state): State<Arc<ServerState>>,
@@ -46,10 +52,11 @@ pub async fn cors_middleware(
     }
 
     // Special moz-extension restriction:
-    // moz-extension://* may only call GET /api/0/info and POST on buckets named aw-watcher-web-* (including /heartbeat)
+    // moz-extension://* may only call GET /api/0/info, GET the browser policy and POST on buckets named aw-watcher-web-* (including /heartbeat)
     if is_moz_extension {
         let method = req.method();
         let path = req.uri().path();
+        let readable = path == "/api/0/info" || path == BROWSER_POLICY_PATH;
 
         if method == Method::OPTIONS {
             let req_method = req
@@ -58,7 +65,7 @@ pub async fn cors_middleware(
                 .and_then(|v| v.to_str().ok());
 
             let allowed = match req_method {
-                Some("GET") => path == "/api/0/info",
+                Some("GET") => readable,
                 Some("POST") => path.starts_with("/api/0/buckets/aw-watcher-web-"),
                 _ => false,
             };
@@ -68,7 +75,7 @@ pub async fn cors_middleware(
             }
         } else {
             let allowed = match *method {
-                Method::GET => path == "/api/0/info",
+                Method::GET => readable,
                 Method::POST => path.starts_with("/api/0/buckets/aw-watcher-web-"),
                 _ => false,
             };

@@ -30,6 +30,14 @@ fn default_object() -> serde_json::Value {
     serde_json::Value::Object(serde_json::Map::new())
 }
 
+/// What the browser extension may record and must block. The watcher sends it to the server.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BrowserPolicy {
+    pub paused: bool,
+    pub private: Vec<String>,
+    pub blocked: Vec<String>,
+}
+
 /// An event in a bucket. A heartbeat is an Event with duration 0.0.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Event {

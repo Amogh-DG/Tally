@@ -8,7 +8,7 @@ use axum::{
 };
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
-use ty_types::{Bucket, Event, StoreError};
+use ty_types::{Bucket, BrowserPolicy, Event, StoreError};
 
 use crate::cors::ServerState;
 
@@ -32,6 +32,10 @@ pub fn create_router(state: Arc<ServerState>) -> Router {
         )
         .route("/api/0/buckets/{id}/heartbeat", post(post_heartbeat))
         .route("/api/0/query", post(post_query))
+        .route(
+            crate::cors::BROWSER_POLICY_PATH,
+            get(get_browser_policy).post(set_browser_policy),
+        )
         .layer(axum::middleware::from_fn_with_state(
             state.clone(),
             crate::cors::cors_middleware,
@@ -318,6 +322,27 @@ async fn post_heartbeat(
             Err(e) => store_error_to_response(e),
         }
     }
+}
+
+/// The watcher renews the policy every 10 seconds. An old one means it stopped, and then
+/// the extension must neither record nor block.
+const POLICY_MAX_AGE: std::time::Duration = std::time::Duration::from_secs(30);
+
+async fn get_browser_policy(State(state): State<Arc<ServerState>>) -> Response {
+    match &*state.browser_policy.lock().unwrap() {
+        Some((sent, policy)) if sent.elapsed() < POLICY_MAX_AGE => {
+            Json(policy.clone()).into_response()
+        }
+        _ => StatusCode::SERVICE_UNAVAILABLE.into_response(),
+    }
+}
+
+async fn set_browser_policy(
+    State(state): State<Arc<ServerState>>,
+    Json(policy): Json<BrowserPolicy>,
+) -> Response {
+    *state.browser_policy.lock().unwrap() = Some((std::time::Instant::now(), policy));
+    StatusCode::OK.into_response()
 }
 
 async fn post_query() -> Response {

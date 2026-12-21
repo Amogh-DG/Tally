@@ -669,6 +669,18 @@ async fn test_cors_moz_extension_restrictions() {
         .unwrap();
     assert_eq!(res.status(), StatusCode::OK);
 
+    // 4b. It may read the browser policy, but not write it
+    let policy_url = format!("{base_url}/api/0/tally/browser-policy");
+    let get_policy = || client.get(&policy_url).header("Origin", moz_origin).send();
+    assert_eq!(get_policy().await.unwrap().status(), StatusCode::SERVICE_UNAVAILABLE);
+    let policy = json!({"paused": false, "private": ["bank"], "blocked": ["youtube"]});
+    let post_policy = || client.post(&policy_url).json(&policy);
+    let res = post_policy().header("Origin", moz_origin).send().await.unwrap();
+    assert_eq!(res.status(), StatusCode::FORBIDDEN);
+    assert_eq!(post_policy().send().await.unwrap().status(), StatusCode::OK);
+    let res = get_policy().await.unwrap();
+    assert_eq!(res.json::<serde_json::Value>().await.unwrap(), policy);
+
     // 5. moz-extension calling GET on buckets -> 403 Forbidden!
     let res = client
         .get(format!("{base_url}/api/0/buckets/"))

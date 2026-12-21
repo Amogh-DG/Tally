@@ -12,7 +12,7 @@ use ty_analytics::pattern_matches;
 use ty_client::{Client, ClientConfig};
 use ty_merge::pulsetime_for_poll;
 use ty_settings::{BlockRule, Settings};
-use ty_types::BucketSpec;
+use ty_types::{BrowserPolicy, BucketSpec};
 use ty_winwatch::{WindowSample, WindowWatcher};
 
 use crate::active_time::{fetch_today, format_active_time};
@@ -170,6 +170,9 @@ struct Sensing {
     front_app: Option<String>,
     /// Today's active seconds per block rule pattern.
     used_secs: HashMap<String, f64>,
+    http: ureq::Agent,
+    /// Last policy the server accepted, and when.
+    sent_policy: Option<(Instant, BrowserPolicy)>,
 }
 
 impl Sensing {
@@ -196,6 +199,8 @@ impl Sensing {
             sent: Sent::load(ty_settings::settings_path().with_file_name("sent.json")),
             front_app: None,
             used_secs: HashMap::new(),
+            http: ureq::AgentBuilder::new().timeout(Duration::from_secs(1)).build(),
+            sent_policy: None,
         }
     }
 
@@ -212,6 +217,7 @@ impl Sensing {
             if window_poll.due(now) {
                 self.sync_focus();
                 self.poll_window(now);
+                self.send_browser_policy(now);
             }
             if afk_poll.due(now) {
                 self.poll_afk();
@@ -305,6 +311,27 @@ impl Sensing {
                     }
                 }
             }
+        }
+    }
+
+    /// Tells the browser extension about changes right away, and repeats every 10 seconds
+    /// so the server knows the watcher is alive.
+    fn send_browser_policy(&mut self, now: Instant) {
+        let rules = active_rules(&self.settings.block_rules, self.focus.is_some(), &self.used_secs);
+        let policy = BrowserPolicy {
+            paused: self.is_paused(),
+            private: self.settings.private_patterns.clone(),
+            blocked: rules.iter().map(|r| r.pattern.clone()).collect(),
+        };
+        let fresh = self.sent_policy.as_ref().is_some_and(|(sent, last)| {
+            *last == policy && now.duration_since(*sent) < Duration::from_secs(10)
+        });
+        if fresh {
+            return;
+        }
+        let url = format!("{}/api/0/tally/browser-policy", self.config.base_url);
+        if self.http.post(&url).send_json(&policy).is_ok() {
+            self.sent_policy = Some((now, policy));
         }
     }
 

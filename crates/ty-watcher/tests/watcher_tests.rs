@@ -109,6 +109,11 @@ fn test_watcher_lifecycle_and_flush_on_stop() {
 
     assert_eq!(tray.state().focus.as_deref(), Some("25m left"));
 
+    let policy_url = format!("{base_url}/api/0/tally/browser-policy");
+    let policy: ty_types::BrowserPolicy =
+        ureq::get(&policy_url).call().unwrap().into_json().unwrap();
+    assert_eq!(policy, ty_types::BrowserPolicy::default());
+
     // 3. Stop watcher -> triggers client.shutdown() which flushes queue!
     watcher.stop();
 
