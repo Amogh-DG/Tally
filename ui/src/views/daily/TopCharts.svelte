@@ -198,9 +198,8 @@
     renderSitesChart();
   }
 
-  $: if (topApps || topSites) {
-    updateCharts();
-  }
+  // The canvases only exist once there is data, so draw again when they appear.
+  $: topApps, topSites, appsCanvas, sitesCanvas, updateCharts();
 
   onMount(() => {
     checkDarkMode();
