@@ -100,10 +100,14 @@ fn test_watcher_lifecycle_and_flush_on_stop() {
         notify: |_, _| {},
     };
 
-    let mut watcher = spawn_watcher_loop(config, Arc::clone(&paused), TrayUpdater::default());
+    ty_settings::start_focus(25, Some("t1".into()), Some("Essay".into())).unwrap();
+    let tray = TrayUpdater::default();
+    let mut watcher = spawn_watcher_loop(config, Arc::clone(&paused), tray.clone());
 
     // Let it run to send heartbeats and query active time
     std::thread::sleep(Duration::from_millis(400));
+
+    assert_eq!(tray.state().focus.as_deref(), Some("25m left"));
 
     // 3. Stop watcher -> triggers client.shutdown() which flushes queue!
     watcher.stop();

@@ -1,5 +1,7 @@
 pub mod active_time;
 pub mod autostart;
+pub mod blocker;
+pub mod focus;
 pub mod hostname;
 pub mod tray;
 pub mod watcher;
@@ -10,7 +12,7 @@ use std::time::Duration;
 
 pub use active_time::{compute_today_range, fetch_today, format_active_time};
 pub use autostart::{enable_autostart_on_first_run, enable_autostart_with_marker};
-pub use hostname::{afk_bucket_id, get_sanitized_hostname, sanitize_hostname, window_bucket_id};
+pub use hostname::{afk_bucket_id, focus_bucket_id, get_sanitized_hostname, sanitize_hostname, window_bucket_id};
 pub use tray::{TrayAction, TrayManager, TrayState, TrayUpdater};
 pub use watcher::{spawn_watcher_loop, WatcherConfig, WatcherHandle};
 
@@ -153,7 +155,16 @@ pub fn run_main() -> Result<(), Box<dyn std::error::Error>> {
         TrayAction::TogglePause => {
             paused_for_tray.fetch_xor(true, Ordering::SeqCst);
         }
-        TrayAction::StartFocus(_) | TrayAction::StopFocus => {}
+        TrayAction::StartFocus(minutes) => {
+            if let Err(e) = ty_settings::start_focus(minutes, None, None) {
+                ty_tray::notify("Could not start the focus session", &e.to_string());
+            }
+        }
+        TrayAction::StopFocus => {
+            if let Err(e) = ty_settings::save_focus(None) {
+                ty_tray::notify("Could not stop the focus session", &e.to_string());
+            }
+        }
         TrayAction::Quit => quit_for_tray(),
     });
 

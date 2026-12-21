@@ -1,20 +1,24 @@
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
+use chrono::Utc;
 use serde_json::json;
 use ty_afk::{AfkMonitor, AfkStatus};
 use ty_analytics::pattern_matches;
 use ty_client::{Client, ClientConfig};
 use ty_merge::pulsetime_for_poll;
-use ty_settings::Settings;
+use ty_settings::{BlockRule, Settings};
 use ty_types::BucketSpec;
-use ty_winwatch::WindowWatcher;
+use ty_winwatch::{WindowSample, WindowWatcher};
 
 use crate::active_time::{fetch_today, format_active_time};
-use crate::hostname::{afk_bucket_id, window_bucket_id};
+use crate::blocker::{BlockAction, Blocker, GRACE};
+use crate::focus::{active_rules, minutes_text, window_matches, FocusTracker};
+use crate::hostname::{afk_bucket_id, focus_bucket_id, window_bucket_id};
 use crate::tray::TrayUpdater;
 
 #[derive(Debug, Clone)]
@@ -93,6 +97,7 @@ pub fn spawn_watcher_loop(
     let buckets = [
         (window_bucket_id(&config.hostname), "currentwindow", "aw-watcher-window"),
         (afk_bucket_id(&config.hostname), "afkstatus", "aw-watcher-afk"),
+        (focus_bucket_id(&config.hostname), "tally.focus", "tally-focus"),
     ];
     for (id, bucket_type, client_name) in buckets {
         client.register_bucket(BucketSpec {
@@ -152,8 +157,15 @@ struct Sensing {
     tray: TrayUpdater,
     window_bucket: String,
     afk_bucket: String,
+    focus_bucket: String,
     windows: WindowWatcher,
     afk: AfkMonitor,
+    focus: Option<FocusTracker>,
+    blocker: Blocker,
+    /// App in front at the last poll.
+    front_app: Option<String>,
+    /// Today's active seconds per block rule pattern.
+    used_secs: HashMap<String, f64>,
 }
 
 impl Sensing {
@@ -170,9 +182,14 @@ impl Sensing {
             tray,
             window_bucket: window_bucket_id(&config.hostname),
             afk_bucket: afk_bucket_id(&config.hostname),
+            focus_bucket: focus_bucket_id(&config.hostname),
             windows: WindowWatcher::new(),
             afk: AfkMonitor::new(config.settings.afk_timeout_secs),
             config,
+            focus: None,
+            blocker: Blocker::default(),
+            front_app: None,
+            used_secs: HashMap::new(),
         }
     }
 
@@ -187,7 +204,8 @@ impl Sensing {
         while running.load(Ordering::SeqCst) {
             let now = Instant::now();
             if window_poll.due(now) {
-                self.poll_window();
+                self.sync_focus();
+                self.poll_window(now);
             }
             if afk_poll.due(now) {
                 self.poll_afk();
@@ -207,10 +225,31 @@ impl Sensing {
         self.paused.load(Ordering::SeqCst)
     }
 
-    fn poll_window(&mut self) {
+    /// Follows sessions started or stopped by the UI or the tray.
+    fn sync_focus(&mut self) {
+        let now = Utc::now();
+        // Unreadable for a moment: keep the running session.
+        let Ok(stored) = ty_settings::load_focus() else {
+            return;
+        };
+        let expired = stored.as_ref().is_some_and(|s| s.ends_at <= now);
+        if let Some(summary) = FocusTracker::sync(&mut self.focus, stored, now) {
+            (self.config.notify)(&summary.title, &summary.body);
+        }
+        if expired {
+            let _ = ty_settings::save_focus(None);
+        }
+        let left = self.focus.as_ref().map(|f| f.time_left(now));
+        self.tray.update(|t| t.focus = left);
+    }
+
+    fn poll_window(&mut self, now: Instant) {
         let paused = self.is_paused();
         self.tray.update(|t| t.paused = paused);
-        let Some(sample) = self.windows.poll() else {
+        let sample = self.windows.poll();
+        self.front_app = sample.as_ref().map(|s| s.app.clone());
+        self.enforce_rules(now, sample.as_ref());
+        let Some(sample) = sample else {
             return;
         };
         let private = self
@@ -225,18 +264,70 @@ impl Sensing {
         }
     }
 
+    fn enforce_rules(&mut self, now: Instant, sample: Option<&WindowSample>) {
+        let broken: Option<BlockRule> = sample.and_then(|s| {
+            active_rules(&self.settings.block_rules, self.focus.is_some(), &self.used_secs)
+                .into_iter()
+                .find(|r| window_matches(s, &r.pattern))
+                .cloned()
+        });
+        let pattern = broken.as_ref().map(|r| r.pattern.as_str());
+        let (action, Some(sample), Some(rule)) = (self.blocker.check(now, pattern), sample, broken)
+        else {
+            return;
+        };
+        match action {
+            BlockAction::Nothing => {}
+            BlockAction::Warn => {
+                let why = match (&self.focus, rule.daily_limit_mins) {
+                    (None, Some(0)) => "It is always blocked.".to_string(),
+                    (None, Some(limit)) => {
+                        format!("You used today's {}.", minutes_text(limit.into()))
+                    }
+                    _ => "It is blocked during focus sessions.".to_string(),
+                };
+                (self.config.notify)(
+                    &format!("Leave {}", rule.pattern.trim()),
+                    &format!("{why} Minimizing in {} seconds.", GRACE.as_secs()),
+                );
+            }
+            BlockAction::Minimize => {
+                if ty_winwatch::minimize_foreground(&sample.app) {
+                    if let Some(focus) = &mut self.focus {
+                        focus.blocked += 1;
+                    }
+                }
+            }
+        }
+    }
+
     fn poll_afk(&mut self) {
         let status = self.afk.poll();
         if self.is_paused() {
             return;
         }
+        let interval = self.config.poll_afk_interval.as_secs_f64();
+        if let (Some(focus), AfkStatus::NotAfk) = (&mut self.focus, &status) {
+            focus.add_active(self.front_app.as_deref(), interval);
+            let session = &focus.session;
+            // `session` keeps two sessions on the same task apart.
+            let data = json!({
+                "session": session.started_at,
+                "task_id": session.task_id,
+                "title": session.task_title,
+            });
+            self.client
+                .heartbeat(&self.focus_bucket, data, pulsetime_for_poll(interval));
+        }
         let status = match status {
             AfkStatus::Afk => "afk",
             AfkStatus::NotAfk => "not-afk",
         };
-        let pulsetime = pulsetime_for_poll(self.config.poll_afk_interval.as_secs_f64());
-        self.client
-            .heartbeat(&self.afk_bucket, json!({ "status": status }), pulsetime);
+        self.client.heartbeat(
+            &self.afk_bucket,
+            json!({ "status": status }),
+            pulsetime_for_poll(interval),
+        );
     }
 
     fn reload_settings(&mut self) {
@@ -262,6 +353,17 @@ impl Sensing {
         };
         let total: f64 = today.iter().map(|s| s.secs()).sum();
         self.tray.update(|t| t.total = format_active_time(total));
+
+        self.used_secs = self
+            .settings
+            .block_rules
+            .iter()
+            .filter(|r| r.daily_limit_mins.is_some())
+            .map(|r| {
+                let secs = today.iter().filter(|s| s.matches(&r.pattern)).map(|s| s.secs()).sum();
+                (r.pattern.clone(), secs)
+            })
+            .collect();
     }
 }
 

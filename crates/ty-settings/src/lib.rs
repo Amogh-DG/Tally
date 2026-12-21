@@ -1,6 +1,9 @@
 use std::path::{Path, PathBuf};
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 
+mod state;
+pub use state::{load_focus, save_focus, start_focus, FocusSession};
+
 pub type Error = Box<dyn std::error::Error + Send + Sync>;
 
 /// 5600 belongs to ActivityWatch, so Tally uses its own port.
@@ -21,8 +24,17 @@ pub struct Settings {
     pub data_dir: PathBuf,
     /// Windows matching any of these are never recorded.
     pub private_patterns: Vec<String>,
+    pub block_rules: Vec<BlockRule>,
     /// First category with a matching pattern wins.
     pub categories: Vec<Category>,
+}
+
+/// Blocked during focus sessions, and outside them once the daily limit is used up.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct BlockRule {
+    pub pattern: String,
+    pub daily_limit_mins: Option<u32>,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -76,6 +88,7 @@ impl Default for Settings {
             extension_origins: Vec::new(),
             data_dir: PathBuf::from(r"%APPDATA%\Tally\data"),
             private_patterns: Vec::new(),
+            block_rules: Vec::new(),
             categories: default_categories(),
         }
     }

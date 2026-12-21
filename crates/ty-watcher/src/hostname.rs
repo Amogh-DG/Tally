@@ -27,6 +27,11 @@ pub fn afk_bucket_id(hostname: &str) -> String {
     format!("aw-watcher-afk_{}", hostname)
 }
 
+/// Returns the bucket that holds focused time per task.
+pub fn focus_bucket_id(hostname: &str) -> String {
+    format!("tally-focus_{}", hostname)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

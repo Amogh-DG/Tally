@@ -73,21 +73,42 @@ where
     None
 }
 
+/// Minimizes the window in front, but only if it still belongs to `app`: the user may
+/// have switched since the last poll. Returns false if nothing was minimized, for
+/// example because the window runs as administrator.
+pub fn minimize_foreground(app: &str) -> bool {
+    #[cfg(windows)]
+    unsafe {
+        use windows::Win32::UI::WindowsAndMessaging::{
+            GetForegroundWindow, ShowWindowAsync, SW_MINIMIZE,
+        };
+        let hwnd = GetForegroundWindow();
+        !hwnd.0.is_null()
+            && sample_window(hwnd).app == app
+            && ShowWindowAsync(hwnd, SW_MINIMIZE).as_bool()
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = app;
+        false
+    }
+}
+
 #[cfg(windows)]
 fn poll_windows() -> Option<WindowSample> {
+    use windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
+    let hwnd = unsafe { GetForegroundWindow() };
+    (!hwnd.0.is_null()).then(|| sample_window(hwnd))
+}
+
+#[cfg(windows)]
+fn sample_window(hwnd: windows::Win32::Foundation::HWND) -> WindowSample {
     use windows::Win32::Foundation::{
         GetLastError, SetLastError, ERROR_SUCCESS, WIN32_ERROR,
     };
-    use windows::Win32::UI::WindowsAndMessaging::{
-        GetForegroundWindow, GetWindowTextW, GetWindowThreadProcessId,
-    };
+    use windows::Win32::UI::WindowsAndMessaging::{GetWindowTextW, GetWindowThreadProcessId};
 
     unsafe {
-        let hwnd = GetForegroundWindow();
-        if hwnd.0.is_null() {
-            return None;
-        }
-
         let mut host_pid = 0u32;
         GetWindowThreadProcessId(hwnd, Some(&mut host_pid));
 
@@ -116,7 +137,7 @@ fn poll_windows() -> Option<WindowSample> {
             }
         };
 
-        Some(WindowSample { app, title })
+        WindowSample { app, title }
     }
 }
 
