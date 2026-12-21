@@ -4,120 +4,104 @@ use std::sync::{Arc, Mutex};
 use std::cell::RefCell;
 #[cfg(windows)]
 use tray_icon::{
-    menu::{Menu, MenuItem},
+    menu::{Menu, MenuItem, PredefinedMenuItem, Submenu},
     Icon, TrayIcon, TrayIconBuilder,
 };
 
-pub const MENU_ID_OPEN_UI: &str = "open_ui";
-pub const MENU_ID_TOTAL_TIME: &str = "total_time";
-pub const MENU_ID_QUIT: &str = "quit";
+const MENU_ID_OPEN_UI: &str = "open_ui";
+const MENU_ID_STOP_FOCUS: &str = "stop_focus";
+const MENU_ID_PAUSE: &str = "pause";
+const MENU_ID_QUIT: &str = "quit";
+/// Followed by the number of minutes.
+const MENU_ID_FOCUS_PREFIX: &str = "focus_";
+const FOCUS_MINUTES: [u32; 3] = [25, 45, 90];
 
-pub struct TrayCallbacks {
-    pub on_open_ui: Box<dyn Fn() + Send + 'static>,
-    pub on_quit: Box<dyn Fn() + Send + 'static>,
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TrayAction {
+    OpenUi,
+    StartFocus(u32),
+    StopFocus,
+    TogglePause,
+    Quit,
 }
 
-impl TrayCallbacks {
-    pub fn new(
-        on_open_ui: impl Fn() + Send + 'static,
-        on_quit: impl Fn() + Send + 'static,
-    ) -> Self {
+fn parse_action(id: &str) -> Option<TrayAction> {
+    Some(match id {
+        MENU_ID_OPEN_UI => TrayAction::OpenUi,
+        MENU_ID_STOP_FOCUS => TrayAction::StopFocus,
+        MENU_ID_PAUSE => TrayAction::TogglePause,
+        MENU_ID_QUIT => TrayAction::Quit,
+        _ => TrayAction::StartFocus(id.strip_prefix(MENU_ID_FOCUS_PREFIX)?.parse().ok()?),
+    })
+}
+
+/// What the tray shows. Written by the sensing thread, drawn by the tray thread.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TrayState {
+    pub total: String,
+    /// Time left in the running focus session, for example "24m left".
+    pub focus: Option<String>,
+    pub paused: bool,
+}
+
+impl Default for TrayState {
+    fn default() -> Self {
         Self {
-            on_open_ui: Box::new(on_open_ui),
-            on_quit: Box::new(on_quit),
+            total: "Today: --".to_string(),
+            focus: None,
+            paused: false,
         }
     }
 }
 
-/// A cloneable, thread-safe handle to update tray display text from background threads.
-#[derive(Clone)]
-pub struct TrayUpdater {
-    total_text: Arc<Mutex<String>>,
+impl TrayState {
+    fn tooltip(&self) -> String {
+        if self.paused {
+            "Tally: tracking paused".to_string()
+        } else if let Some(left) = &self.focus {
+            format!("Tally: focus, {left}")
+        } else {
+            format!("Tally\n{}", self.total)
+        }
+    }
 }
+
+/// A cloneable, thread-safe handle to update the tray from background threads.
+#[derive(Clone, Default)]
+pub struct TrayUpdater(Arc<Mutex<TrayState>>);
 
 impl TrayUpdater {
-    pub fn new(total_text: Arc<Mutex<String>>) -> Self {
-        Self { total_text }
-    }
-
-    pub fn set_total_text(&self, text: &str) {
-        if let Ok(mut lock) = self.total_text.lock() {
-            *lock = text.to_string();
+    pub fn update(&self, change: impl FnOnce(&mut TrayState)) {
+        if let Ok(mut state) = self.0.lock() {
+            change(&mut state);
         }
     }
 
-    pub fn current_total_text(&self) -> String {
-        self.total_text.lock().map(|t| t.clone()).unwrap_or_default()
+    pub fn state(&self) -> TrayState {
+        self.0.lock().map(|s| s.clone()).unwrap_or_default()
     }
 }
 
-/// Tray manager hosting the notification icon, context menu, and active time updates.
-///
-/// NOTE: Windows-specific tray and message loop logic is UNTESTED until executed on Windows.
+/// Hosts the notification icon and its menu.
 pub struct TrayManager {
-    total_text: Arc<Mutex<String>>,
-    callbacks: Arc<Mutex<TrayCallbacks>>,
-    #[cfg(windows)]
-    _tray_icon: Option<TrayIcon>,
-    #[cfg(windows)]
-    total_item: Option<MenuItem>,
+    updater: TrayUpdater,
+    on_action: Arc<dyn Fn(TrayAction) + Send + Sync>,
 }
 
 impl TrayManager {
-    /// Creates a new TrayManager with callbacks for opening the UI and quitting.
-    ///
-    /// NOTE: Windows-specific logic is UNTESTED until executed on Windows.
-    pub fn new(callbacks: TrayCallbacks) -> Self {
-        let initial_text = "Today: --".to_string();
-        let total_text = Arc::new(Mutex::new(initial_text.clone()));
-        let callbacks = Arc::new(Mutex::new(callbacks));
-
-        #[cfg(windows)]
-        {
-            let (tray_icon, total_item) = create_windows_tray(&initial_text);
-            Self {
-                total_text,
-                callbacks,
-                _tray_icon: tray_icon,
-                total_item,
-            }
-        }
-        #[cfg(not(windows))]
-        {
-            Self {
-                total_text,
-                callbacks,
-            }
+    pub fn new(on_action: impl Fn(TrayAction) + Send + Sync + 'static) -> Self {
+        Self {
+            updater: TrayUpdater::default(),
+            on_action: Arc::new(on_action),
         }
     }
 
-    /// Obtains a thread-safe updater handle to update the tray menu line from background threads.
     pub fn updater(&self) -> TrayUpdater {
-        TrayUpdater::new(Arc::clone(&self.total_text))
+        self.updater.clone()
     }
 
-    /// Sets and updates the text for today's total active time line directly.
-    pub fn set_total_text(&self, text: &str) {
-        if let Ok(mut lock) = self.total_text.lock() {
-            *lock = text.to_string();
-        }
-        #[cfg(windows)]
-        {
-            if let Some(item) = &self.total_item {
-                item.set_text(text);
-            }
-        }
-    }
-
-    /// Returns the currently set total active time string.
-    pub fn current_total_text(&self) -> String {
-        self.total_text.lock().map(|t| t.clone()).unwrap_or_default()
-    }
-
-    /// Runs the message loop on the calling thread (blocks until Quit is selected).
-    ///
-    /// NOTE: Windows-specific logic is UNTESTED until executed on Windows.
-    pub fn run(mut self) {
+    /// Shows the icon and runs its message loop on this thread until Quit is chosen.
+    pub fn run(self) {
         #[cfg(windows)]
         {
             use windows_sys::Win32::UI::WindowsAndMessaging::{
@@ -125,47 +109,35 @@ impl TrayManager {
                 TranslateMessage, MSG,
             };
 
-            let callbacks_menu = Arc::clone(&self.callbacks);
-            tray_icon::menu::MenuEvent::set_event_handler(Some(move |event: tray_icon::menu::MenuEvent| {
-                let action_id = event.id().as_ref();
-                if let Ok(cb) = callbacks_menu.lock() {
-                    match action_id {
-                        MENU_ID_OPEN_UI => {
-                            (cb.on_open_ui)();
+            let on_menu = Arc::clone(&self.on_action);
+            tray_icon::menu::MenuEvent::set_event_handler(Some(
+                move |event: tray_icon::menu::MenuEvent| {
+                    if let Some(action) = parse_action(event.id().as_ref()) {
+                        on_menu(action);
+                        if action == TrayAction::Quit {
+                            unsafe { PostQuitMessage(0) };
                         }
-                        MENU_ID_QUIT => {
-                            (cb.on_quit)();
-                            unsafe {
-                                PostQuitMessage(0);
-                            }
-                        }
-                        _ => {}
                     }
-                }
-            }));
+                },
+            ));
 
-            // Left-click on tray icon opens the UI
-            let callbacks_click = Arc::clone(&self.callbacks);
-            tray_icon::TrayIconEvent::set_event_handler(Some(move |event: tray_icon::TrayIconEvent| {
-                if let tray_icon::TrayIconEvent::Click {
-                    button: tray_icon::MouseButton::Left,
-                    button_state: tray_icon::MouseButtonState::Up,
-                    ..
-                } = event
-                {
-                    if let Ok(cb) = callbacks_click.lock() {
-                        (cb.on_open_ui)();
+            let on_click = Arc::clone(&self.on_action);
+            tray_icon::TrayIconEvent::set_event_handler(Some(
+                move |event: tray_icon::TrayIconEvent| {
+                    if let tray_icon::TrayIconEvent::Click {
+                        button: tray_icon::MouseButton::Left,
+                        button_state: tray_icon::MouseButtonState::Up,
+                        ..
+                    } = event
+                    {
+                        on_click(TrayAction::OpenUi);
                     }
-                }
-            }));
+                },
+            ));
 
-            // Store items on main thread for timer-based menu updates
-            ACTIVE_ITEM.with(|c| *c.borrow_mut() = self.total_item.take());
-            ACTIVE_TEXT.with(|c| *c.borrow_mut() = Some(Arc::clone(&self.total_text)));
-
+            TRAY.with(|t| *t.borrow_mut() = Some(TrayMenu::new(self.updater.clone())));
             let timer_id = unsafe { SetTimer(0, 0, 1000, Some(timer_callback)) };
 
-            // Message pump owning the thread
             unsafe {
                 let mut msg: MSG = std::mem::zeroed();
                 while GetMessageW(&mut msg, 0, 0, 0) > 0 {
@@ -174,22 +146,95 @@ impl TrayManager {
                 }
                 KillTimer(0, timer_id);
             }
-
-            ACTIVE_ITEM.with(|c| *c.borrow_mut() = None);
-            ACTIVE_TEXT.with(|c| *c.borrow_mut() = None);
-        }
-        #[cfg(not(windows))]
-        {
-            // Non-windows stub: no GUI message pump
+            TRAY.with(|t| *t.borrow_mut() = None);
         }
     }
 }
 
+/// The live menu. Menu items may only be touched from the thread that made them.
+#[cfg(windows)]
+struct TrayMenu {
+    updater: TrayUpdater,
+    shown: TrayState,
+    icon: Option<TrayIcon>,
+    total: MenuItem,
+    stop_focus: MenuItem,
+    pause: MenuItem,
+}
+
+#[cfg(windows)]
+impl TrayMenu {
+    fn new(updater: TrayUpdater) -> Self {
+        let shown = TrayState::default();
+        let item = |id: &str, text: &str, enabled| MenuItem::with_id(id, text, enabled, None);
+
+        let total = item("total_time", &shown.total, false);
+        let start_focus = Submenu::new("Start focus session", true);
+        for minutes in FOCUS_MINUTES {
+            let id = format!("{MENU_ID_FOCUS_PREFIX}{minutes}");
+            let _ = start_focus.append(&item(&id, &format!("{minutes} minutes"), true));
+        }
+        let stop_focus = item(MENU_ID_STOP_FOCUS, STOP_FOCUS_IDLE, false);
+        let pause = item(MENU_ID_PAUSE, PAUSE, true);
+
+        let menu = Menu::new();
+        let _ = menu.append_items(&[
+            &item(MENU_ID_OPEN_UI, "Open Tally", true),
+            &total,
+            &PredefinedMenuItem::separator(),
+            &start_focus,
+            &stop_focus,
+            &PredefinedMenuItem::separator(),
+            &pause,
+            &item(MENU_ID_QUIT, "Quit", true),
+        ]);
+
+        let mut builder = TrayIconBuilder::new()
+            .with_menu(Box::new(menu))
+            .with_menu_on_left_click(false)
+            .with_tooltip(shown.tooltip());
+        if let Some(icon) = square_icon(ACTIVE_COLOR) {
+            builder = builder.with_icon(icon);
+        }
+        let icon = builder.build().ok();
+        Self { updater, shown, icon, total, stop_focus, pause }
+    }
+
+    fn refresh(&mut self) {
+        let state = self.updater.state();
+        if state == self.shown {
+            return;
+        }
+        self.total.set_text(&state.total);
+        match &state.focus {
+            Some(left) => self.stop_focus.set_text(format!("Stop focus session ({left})")),
+            None => self.stop_focus.set_text(STOP_FOCUS_IDLE),
+        }
+        self.stop_focus.set_enabled(state.focus.is_some());
+        self.pause.set_text(if state.paused { "Resume tracking" } else { PAUSE });
+        if let Some(icon) = &self.icon {
+            let _ = icon.set_tooltip(Some(state.tooltip()));
+            if state.paused != self.shown.paused {
+                let color = if state.paused { PAUSED_COLOR } else { ACTIVE_COLOR };
+                let _ = icon.set_icon(square_icon(color));
+            }
+        }
+        self.shown = state;
+    }
+}
+
+#[cfg(windows)]
+const STOP_FOCUS_IDLE: &str = "Stop focus session";
+#[cfg(windows)]
+const PAUSE: &str = "Pause tracking";
+#[cfg(windows)]
+const ACTIVE_COLOR: [u8; 4] = [41, 128, 185, 255];
+#[cfg(windows)]
+const PAUSED_COLOR: [u8; 4] = [140, 140, 140, 255];
+
 #[cfg(windows)]
 thread_local! {
-    static ACTIVE_ITEM: RefCell<Option<MenuItem>> = RefCell::new(None);
-    static ACTIVE_TEXT: RefCell<Option<Arc<Mutex<String>>>> = RefCell::new(None);
-    static LAST_DISPLAYED: RefCell<String> = RefCell::new(String::new());
+    static TRAY: RefCell<Option<TrayMenu>> = const { RefCell::new(None) };
 }
 
 #[cfg(windows)]
@@ -199,65 +244,27 @@ unsafe extern "system" fn timer_callback(
     _id: usize,
     _time: u32,
 ) {
-    ACTIVE_ITEM.with(|item_cell| {
-        ACTIVE_TEXT.with(|text_cell| {
-            LAST_DISPLAYED.with(|last_cell| {
-                if let (Some(item), Some(shared_text)) = (
-                    item_cell.borrow().as_ref(),
-                    text_cell.borrow().as_ref(),
-                ) {
-                    if let Ok(cur) = shared_text.lock() {
-                        let mut last = last_cell.borrow_mut();
-                        if *last != *cur {
-                            item.set_text(cur.as_str());
-                            *last = cur.clone();
-                        }
-                    }
-                }
-            });
-        });
+    TRAY.with(|t| {
+        // An open menu runs its own message loop, so this can be called while borrowed.
+        if let Ok(mut tray) = t.try_borrow_mut() {
+            if let Some(tray) = tray.as_mut() {
+                tray.refresh();
+            }
+        }
     });
 }
 
 #[cfg(windows)]
-fn create_default_icon() -> Option<Icon> {
-    let width = 16;
-    let height = 16;
-    let mut rgba = Vec::with_capacity((width * height * 4) as usize);
-    for y in 0..height {
-        for x in 0..width {
-            if x >= 2 && x < 14 && y >= 2 && y < 14 {
-                // Blue square icon
-                rgba.extend_from_slice(&[41, 128, 185, 255]);
-            } else {
-                rgba.extend_from_slice(&[0, 0, 0, 0]);
-            }
+fn square_icon(color: [u8; 4]) -> Option<Icon> {
+    const SIZE: u32 = 16;
+    let mut rgba = Vec::with_capacity((SIZE * SIZE * 4) as usize);
+    for y in 0..SIZE {
+        for x in 0..SIZE {
+            let inside = (2..14).contains(&x) && (2..14).contains(&y);
+            rgba.extend_from_slice(if inside { &color } else { &[0, 0, 0, 0] });
         }
     }
-    Icon::from_rgba(rgba, width, height).ok()
-}
-
-#[cfg(windows)]
-fn create_windows_tray(initial_total_text: &str) -> (Option<TrayIcon>, Option<MenuItem>) {
-    let menu = Menu::new();
-    let item_open = MenuItem::with_id(MENU_ID_OPEN_UI, "Open the UI", true, None);
-    let item_total = MenuItem::with_id(MENU_ID_TOTAL_TIME, initial_total_text, false, None);
-    let item_quit = MenuItem::with_id(MENU_ID_QUIT, "Quit", true, None);
-
-    let _ = menu.append(&item_open);
-    let _ = menu.append(&item_total);
-    let _ = menu.append(&item_quit);
-
-    let mut builder = TrayIconBuilder::new()
-        .with_menu(Box::new(menu))
-        .with_tooltip("Tally");
-
-    if let Some(icon) = create_default_icon() {
-        builder = builder.with_icon(icon);
-    }
-
-    let tray_icon = builder.build().ok();
-    (tray_icon, Some(item_total))
+    Icon::from_rgba(rgba, SIZE, SIZE).ok()
 }
 
 #[cfg(test)]
@@ -265,14 +272,18 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_tray_manager_initial_state() {
-        let callbacks = TrayCallbacks::new(|| {}, || {});
-        let tray = TrayManager::new(callbacks);
-        assert_eq!(tray.current_total_text(), "Today: --");
+    fn menu_ids_map_to_actions() {
+        assert_eq!(parse_action("open_ui"), Some(TrayAction::OpenUi));
+        assert_eq!(parse_action("focus_45"), Some(TrayAction::StartFocus(45)));
+        assert_eq!(parse_action("focus_x"), None);
+        assert_eq!(parse_action("total_time"), None);
+    }
 
-        let updater = tray.updater();
-        updater.set_total_text("Today: 2h 15m");
-        assert_eq!(tray.current_total_text(), "Today: 2h 15m");
-        assert_eq!(updater.current_total_text(), "Today: 2h 15m");
+    #[test]
+    fn updater_shares_state_with_the_tray() {
+        let tray = TrayManager::new(|_| {});
+        assert_eq!(tray.updater().state().total, "Today: --");
+        tray.updater().update(|s| s.paused = true);
+        assert_eq!(tray.updater().state().tooltip(), "Tally: tracking paused");
     }
 }

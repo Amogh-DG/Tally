@@ -4,13 +4,14 @@ pub mod hostname;
 pub mod tray;
 pub mod watcher;
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-pub use active_time::{compute_today_active_seconds, compute_today_range, format_active_time};
+pub use active_time::{compute_today_range, fetch_today, format_active_time};
 pub use autostart::{enable_autostart_on_first_run, enable_autostart_with_marker};
 pub use hostname::{afk_bucket_id, get_sanitized_hostname, sanitize_hostname, window_bucket_id};
-pub use tray::{TrayCallbacks, TrayManager, TrayUpdater};
+pub use tray::{TrayAction, TrayManager, TrayState, TrayUpdater};
 pub use watcher::{spawn_watcher_loop, WatcherConfig, WatcherHandle};
 
 use ty_server::{run as run_server, ServerConfig, ServerHandle};
@@ -140,38 +141,31 @@ pub fn run_main() -> Result<(), Box<dyn std::error::Error>> {
     let quit_action = Arc::new(quit_action);
     let quit_for_tray = Arc::clone(&quit_action);
 
-    // Setup Tray
-    let tray_callbacks = TrayCallbacks::new(
-        move || {
-            eprintln!("Opening UI via ty_tray::open_ui()...");
-            if let Err(e) = ty_tray::open_ui() {
-                eprintln!("Failed to launch UI: {e}");
-            }
-        },
-        move || {
-            quit_for_tray();
-        },
-    );
+    let paused = Arc::new(AtomicBool::new(false));
+    let paused_for_tray = Arc::clone(&paused);
 
-    let tray = TrayManager::new(tray_callbacks);
-    let updater = tray.updater();
+    let tray = TrayManager::new(move |action| match action {
+        TrayAction::OpenUi => {
+            if let Err(e) = ty_tray::open_ui() {
+                ty_tray::notify("Tally could not open its window", &e.to_string());
+            }
+        }
+        TrayAction::TogglePause => {
+            paused_for_tray.fetch_xor(true, Ordering::SeqCst);
+        }
+        TrayAction::StartFocus(_) | TrayAction::StopFocus => {}
+        TrayAction::Quit => quit_for_tray(),
+    });
 
     // 5. Spawn background watcher sensing loop
     let watcher_config = WatcherConfig {
         base_url,
         queue_dir,
         hostname,
-        afk_timeout_secs: settings.afk_timeout_secs,
-        day_start: settings.day_start,
-        poll_window_interval: Duration::from_secs(1),
-        poll_afk_interval: Duration::from_secs(5),
-        settings_interval: Duration::from_secs(10),
-        active_time_interval: Duration::from_secs(60),
+        settings,
+        ..WatcherConfig::default()
     };
-
-    let handle = spawn_watcher_loop(watcher_config, move |time_text| {
-        updater.set_total_text(time_text);
-    });
+    let handle = spawn_watcher_loop(watcher_config, paused, tray.updater());
 
     *watcher_handle.lock().unwrap() = Some(handle);
 

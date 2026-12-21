@@ -90,6 +90,9 @@ pub struct SearchIndex {
     pub items: Vec<SearchItem>,
 }
 
+mod segments;
+pub use segments::{build_segments, category_times, pattern_matches, CategoryTime, Segment};
+
 /// Executable names of supported browsers.
 const BROWSERS: &[&str] = &[
     "firefox.exe",

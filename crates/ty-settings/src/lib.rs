@@ -21,6 +21,49 @@ pub struct Settings {
     pub data_dir: PathBuf,
     /// Windows matching any of these are never recorded.
     pub private_patterns: Vec<String>,
+    /// First category with a matching pattern wins.
+    pub categories: Vec<Category>,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GoalKind {
+    #[default]
+    AtLeast,
+    AtMost,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Category {
+    pub name: String,
+    pub patterns: Vec<String>,
+    /// Minutes per day, or no goal.
+    pub goal_mins: Option<u32>,
+    pub goal_kind: GoalKind,
+}
+
+fn default_categories() -> Vec<Category> {
+    let category = |name: &str, patterns: &[&str]| Category {
+        name: name.to_string(),
+        patterns: patterns.iter().map(|p| p.to_string()).collect(),
+        ..Category::default()
+    };
+    vec![
+        category(
+            "Work",
+            &[
+                "code.exe", "cursor.exe", "devenv.exe", "windowsterminal.exe", "github",
+                "stackoverflow.com", "winword.exe", "excel.exe", "powerpnt.exe", "docs.google.com",
+            ],
+        ),
+        category(
+            "Social",
+            &["discord", "whatsapp", "telegram", "reddit", "instagram", "facebook", "tiktok", "x.com"],
+        ),
+        category("Video", &["youtube", "netflix", "twitch", "primevideo.com", "vlc.exe"]),
+        category("Games", &["steam", "epicgames", "minecraft", "roblox"]),
+    ]
 }
 
 impl Default for Settings {
@@ -33,6 +76,7 @@ impl Default for Settings {
             extension_origins: Vec::new(),
             data_dir: PathBuf::from(r"%APPDATA%\Tally\data"),
             private_patterns: Vec::new(),
+            categories: default_categories(),
         }
     }
 }

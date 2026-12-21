@@ -4533,6 +4533,7 @@ dependencies = [
  "psl",
  "serde",
  "serde_json",
+ "ty-settings",
  "ty-types",
  "url",
 ]

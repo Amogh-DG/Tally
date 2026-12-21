@@ -1,5 +1,5 @@
 use std::net::TcpListener;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -7,7 +7,8 @@ use tempfile::tempdir;
 use ty_server::{run as run_server, ServerConfig};
 use ty_watcher::{
     afk_bucket_id, compute_today_range, enable_autostart_with_marker, format_active_time,
-    probe_port, sanitize_hostname, spawn_watcher_loop, window_bucket_id, PortOwner, WatcherConfig,
+    probe_port, sanitize_hostname, spawn_watcher_loop, window_bucket_id, PortOwner, TrayUpdater,
+    WatcherConfig,
 };
 
 fn get_free_port() -> u16 {
@@ -81,8 +82,7 @@ fn test_watcher_lifecycle_and_flush_on_stop() {
 
     let base_url = format!("http://127.0.0.1:{}", port);
     let host = "test-host".to_string();
-    let update_count = Arc::new(AtomicUsize::new(0));
-    let update_clone = Arc::clone(&update_count);
+    let paused = Arc::new(AtomicBool::new(false));
 
     assert_eq!(probe_port(&base_url), PortOwner::Tally);
     assert_eq!(probe_port(&format!("http://127.0.0.1:{}", get_free_port())), PortOwner::Nobody);
@@ -92,17 +92,15 @@ fn test_watcher_lifecycle_and_flush_on_stop() {
         base_url: base_url.clone(),
         queue_dir,
         hostname: host.clone(),
-        afk_timeout_secs: 180,
-        day_start: "00:00".to_string(),
+        settings: ty_settings::Settings::default(),
         poll_window_interval: Duration::from_millis(50),
         poll_afk_interval: Duration::from_millis(100),
         settings_interval: Duration::from_millis(200),
         active_time_interval: Duration::from_millis(300),
+        notify: |_, _| {},
     };
 
-    let mut watcher = spawn_watcher_loop(config, move |_text| {
-        update_clone.fetch_add(1, Ordering::SeqCst);
-    });
+    let mut watcher = spawn_watcher_loop(config, Arc::clone(&paused), TrayUpdater::default());
 
     // Let it run to send heartbeats and query active time
     std::thread::sleep(Duration::from_millis(400));
@@ -123,6 +121,30 @@ fn test_watcher_lifecycle_and_flush_on_stop() {
     let afk_events: Vec<ty_types::Event> = afk_resp.into_json().expect("parse afk events");
     assert!(!afk_events.is_empty(), "AFK events should be flushed to server on stop");
 
-    // 5. Clean server shutdown
+    // 5. While paused, nothing is recorded
+    let paused_host = "paused-host".to_string();
+    let config = WatcherConfig {
+        base_url: base_url.clone(),
+        queue_dir: temp.path().join("paused_queue"),
+        hostname: paused_host.clone(),
+        poll_window_interval: Duration::from_millis(50),
+        poll_afk_interval: Duration::from_millis(50),
+        notify: |_, _| {},
+        ..WatcherConfig::default()
+    };
+    let mut watcher = spawn_watcher_loop(
+        config,
+        Arc::new(AtomicBool::new(true)),
+        TrayUpdater::default(),
+    );
+    std::thread::sleep(Duration::from_millis(400));
+    watcher.stop();
+    for bucket in [afk_bucket_id(&paused_host), window_bucket_id(&paused_host)] {
+        let url = format!("{base_url}/api/0/buckets/{bucket}/events");
+        let events: Vec<ty_types::Event> = agent.get(&url).call().unwrap().into_json().unwrap();
+        assert!(events.is_empty(), "{bucket} recorded while paused");
+    }
+
+    // 6. Clean server shutdown
     server_handle.shutdown();
 }

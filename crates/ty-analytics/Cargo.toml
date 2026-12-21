@@ -9,5 +9,6 @@ nucleo = "0.5"
 psl = "2.1"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
+ty-settings = { path = "../ty-settings" }
 ty-types = { path = "../ty-types" }
 url = "2.5"

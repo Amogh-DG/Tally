@@ -1,7 +1,8 @@
 use chrono::{Duration, Local};
+use std::collections::HashMap;
 use std::time::Duration as StdDuration;
-use ty_analytics::TimeRange;
-use ty_types::Event;
+use ty_analytics::{Segment, TimeRange};
+use ty_types::{Bucket, Event};
 
 /// Formats active seconds into a human-readable string for the tray menu.
 ///
@@ -64,14 +65,13 @@ pub fn fetch_bucket_events(
     Ok(events)
 }
 
-/// Computes today's active seconds by querying the server's window and AFK buckets
-/// and aggregating via `ty_analytics::build_day_report`.
-pub fn compute_today_active_seconds(
+/// Fetches today's active time, split by app, title and page.
+pub fn fetch_today(
     base_url: &str,
     window_bucket: &str,
     afk_bucket: &str,
     day_start: &str,
-) -> Result<f64, Box<dyn std::error::Error + Send + Sync>> {
+) -> Result<Vec<Segment>, Box<dyn std::error::Error + Send + Sync>> {
     let agent = ureq::AgentBuilder::new()
         .timeout_connect(StdDuration::from_secs(3))
         .timeout_read(StdDuration::from_secs(3))
@@ -80,11 +80,17 @@ pub fn compute_today_active_seconds(
 
     let range = compute_today_range(day_start);
 
-    let window_events = fetch_bucket_events(&agent, base_url, window_bucket, &range).unwrap_or_default();
-    let afk_events = fetch_bucket_events(&agent, base_url, afk_bucket, &range).unwrap_or_default();
+    let window = fetch_bucket_events(&agent, base_url, window_bucket, &range)?;
+    let afk = fetch_bucket_events(&agent, base_url, afk_bucket, &range)?;
 
-    let report = ty_analytics::build_day_report(&window_events, &afk_events, &[], range, day_start);
-    Ok(report.active_secs)
+    let buckets: HashMap<String, Bucket> =
+        agent.get(&format!("{base_url}/api/0/buckets/")).call()?.into_json()?;
+    let mut web = Vec::new();
+    for bucket in buckets.values().filter(|b| b.bucket_type == "web.tab.current") {
+        web.extend(fetch_bucket_events(&agent, base_url, &bucket.id, &range)?);
+    }
+
+    Ok(ty_analytics::build_segments(&window, &afk, &web, &range))
 }
 
 #[cfg(test)]
