@@ -1,3 +1,4 @@
+import './app/shared.css';
 import App from './app/App.svelte';
 
 const app = new App({

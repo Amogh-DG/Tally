@@ -1,13 +1,41 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import SitesView from '../views/sites/View.svelte';
   import DailyView from '../views/daily/View.svelte';
+  import FocusView from '../views/focus/View.svelte';
+  import SitesView from '../views/sites/View.svelte';
   import SettingsView from '../views/settings/View.svelte';
   import { isDarkMode } from './theme';
   import { server_status } from './api';
+  import { focus, secsLeft } from './focus';
+  import { formatCountdown } from './logic';
 
-  type Tab = 'daily' | 'sites' | 'settings';
-  let activeTab: Tab = 'daily';
+  const tabs = [
+    {
+      label: 'Daily',
+      title: 'View daily activity and timeline',
+      view: DailyView,
+      icon: 'M5 4h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2zM16 2v4M8 2v4M3 10h18'
+    },
+    {
+      label: 'Focus',
+      title: 'Run focus sessions and block distractions',
+      view: FocusView,
+      icon: 'M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zM12 6a6 6 0 1 0 0 12 6 6 0 0 0 0-12zM12 11a1 1 0 1 0 0 2 1 1 0 0 0 0-2z'
+    },
+    {
+      label: 'Sites',
+      title: 'Browse web domains and pages',
+      view: SitesView,
+      icon: 'M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zM2 12h20M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z'
+    },
+    {
+      label: 'Settings',
+      title: 'Configure tracking settings',
+      view: SettingsView,
+      icon: 'M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z'
+    }
+  ];
+  let activeTab = 'Daily';
 
   let isMockMode = false;
   let serverReachable: boolean | null = null;
@@ -45,51 +73,34 @@
     </div>
 
     <nav class="nav-links" aria-label="Main Navigation">
-      <button
-        type="button"
-        class="nav-item"
-        class:active={activeTab === 'daily'}
-        on:click={() => (activeTab = 'daily')}
-        title="View daily activity and timeline"
-      >
-        <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-          <rect x="3" y="4" width="18" height="18" rx="2" ry="2" />
-          <line x1="16" y1="2" x2="16" y2="6" />
-          <line x1="8" y1="2" x2="8" y2="6" />
-          <line x1="3" y1="10" x2="21" y2="10" />
-        </svg>
-        <span>Daily</span>
-      </button>
-
-      <button
-        type="button"
-        class="nav-item"
-        class:active={activeTab === 'sites'}
-        on:click={() => (activeTab = 'sites')}
-        title="Browse web domains and pages"
-      >
-        <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-          <circle cx="12" cy="12" r="10" />
-          <line x1="2" y1="12" x2="22" y2="12" />
-          <path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z" />
-        </svg>
-        <span>Sites</span>
-      </button>
-
-      <button
-        type="button"
-        class="nav-item"
-        class:active={activeTab === 'settings'}
-        on:click={() => (activeTab = 'settings')}
-        title="Configure tracking settings"
-      >
-        <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-          <circle cx="12" cy="12" r="3" />
-          <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z" />
-        </svg>
-        <span>Settings</span>
-      </button>
+      {#each tabs as tab}
+        <button
+          type="button"
+          class="nav-item"
+          class:active={activeTab === tab.label}
+          aria-current={activeTab === tab.label ? 'page' : undefined}
+          on:click={() => (activeTab = tab.label)}
+          title={tab.title}
+        >
+          <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+            <path d={tab.icon} />
+          </svg>
+          <span>{tab.label}</span>
+        </button>
+      {/each}
     </nav>
+
+    {#if $secsLeft > 0}
+      <button
+        type="button"
+        class="focus-status"
+        on:click={() => (activeTab = 'Focus')}
+        title="Open the running focus session"
+      >
+        <span class="focus-left">{formatCountdown($secsLeft)}</span>
+        <span class="focus-task">{$focus?.task_title ?? 'Focus session'}</span>
+      </button>
+    {/if}
 
     <div class="sidebar-footer">
       {#if serverReachable !== null}
@@ -122,19 +133,22 @@
     </div>
   </aside>
 
-  <main class="content-area">
-    {#if activeTab === 'daily'}
-      <DailyView />
-    {:else if activeTab === 'sites'}
-      <SitesView />
-    {:else if activeTab === 'settings'}
-      <SettingsView />
-    {/if}
-  </main>
+  <!-- A new element for each tab, so it starts at the top -->
+  {#key activeTab}
+    <main class="content-area">
+      <svelte:component this={tabs.find((tab) => tab.label === activeTab)?.view} />
+    </main>
+  {/key}
 </div>
 
 <style>
   :global(:root) {
+    /* Native inputs, date pickers and scrollbars follow the theme too */
+    color-scheme: light dark;
+    accent-color: var(--accent);
+    --radius-sm: 4px;
+    --radius-md: 6px;
+    --radius-lg: 8px;
     --font-family: 'Segoe UI Variable', 'Segoe UI', system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
     --bg-app: #f3f3f3;
     --bg-sidebar: #f8f8f8;
@@ -159,9 +173,13 @@
     --shadow-md: 0 4px 12px rgba(0, 0, 0, 0.08);
     --badge-bg: #e8e8e8;
     --badge-text: #454545;
+    --bar-bg: #e8e8e8;
+    --bar-fill: #0067b8;
     --success-bg: #dff6dd;
     --success-border: #107c41;
     --success-text: #107c41;
+    --danger-bg: #fde7e9;
+    --danger-text: #b3261e;
     /* Semantic aliases for all views */
     --card-bg: var(--bg-card);
     --sidebar-bg: var(--bg-sidebar);
@@ -197,6 +215,8 @@
       --success-bg: rgba(16, 124, 65, 0.2);
       --success-border: #6ccb5f;
       --success-text: #9fe597;
+      --danger-bg: #442726;
+      --danger-text: #ff99a4;
       --bar-bg: #3a3a3a;
       --bar-fill: #60cdff;
 
@@ -234,6 +254,8 @@
     --success-bg: rgba(16, 124, 65, 0.2);
     --success-border: #6ccb5f;
     --success-text: #9fe597;
+    --danger-bg: #442726;
+    --danger-text: #ff99a4;
     --bar-bg: #3a3a3a;
     --bar-fill: #60cdff;
 
@@ -386,6 +408,34 @@
     height: 18px;
     stroke-width: 2.2;
     flex-shrink: 0;
+  }
+
+  .focus-status {
+    display: flex;
+    flex-direction: column;
+    gap: 0.1rem;
+    padding: 0.55rem 0.85rem;
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-md);
+    background-color: var(--accent-light);
+    color: var(--text-primary);
+    text-align: left;
+    cursor: pointer;
+  }
+
+  .focus-left {
+    font-size: 1.1rem;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .focus-task {
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 0.78rem;
+    color: var(--text-secondary);
   }
 
   .sidebar-footer {
